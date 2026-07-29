@@ -1,8 +1,8 @@
 import { Box, Text } from 'ink';
-import type { BattleView, MonView, TeamMon } from '../battle/battle';
+import type { Action, BattleView, MonView } from '../battle/battle';
 import type { ParsedMessage } from '../protocol/message';
 
-const BAR_WIDTH = 16;
+const BAR = 14;
 
 function hpColor(ratio: number): string {
   if (ratio > 0.5) return 'green';
@@ -10,25 +10,12 @@ function hpColor(ratio: number): string {
   return 'red';
 }
 
-function HpBar({ hp, maxhp }: { hp: number; maxhp: number }) {
-  const ratio = maxhp > 0 ? Math.max(0, Math.min(1, hp / maxhp)) : 0;
-  const filled = Math.round(ratio * BAR_WIDTH);
-  return (
-    <Text>
-      <Text color={hpColor(ratio)}>{'█'.repeat(filled)}</Text>
-      <Text dimColor>{'░'.repeat(BAR_WIDTH - filled)}</Text>
-      <Text>
-        {' '}
-        {hp}/{maxhp}
-      </Text>
-    </Text>
-  );
-}
-
 function Mon({ mon }: { mon?: MonView }) {
   if (!mon) {
     return <Text dimColor>—</Text>;
   }
+  const ratio = mon.maxhp > 0 ? Math.max(0, Math.min(1, mon.hp / mon.maxhp)) : 0;
+  const filled = Math.round(ratio * BAR);
   return (
     <Box flexDirection="column">
       <Text>
@@ -47,125 +34,71 @@ function Mon({ mon }: { mon?: MonView }) {
       {mon.fainted ? (
         <Text color="red">debilitado</Text>
       ) : (
-        <HpBar hp={mon.hp} maxhp={mon.maxhp} />
+        <Text>
+          <Text color={hpColor(ratio)}>{'█'.repeat(filled)}</Text>
+          <Text dimColor>{'░'.repeat(BAR - filled)}</Text>
+          <Text dimColor>
+            {' '}
+            {mon.hp}/{mon.maxhp}
+          </Text>
+        </Text>
       )}
     </Box>
   );
 }
 
-function Team({ team }: { team: TeamMon[] }) {
-  if (team.length === 0) {
-    return <Text dimColor>—</Text>;
-  }
-  return (
-    <>
-      {team.map((t) => (
-        <Text key={t.index} dimColor={t.fainted}>
-          <Text color={t.active ? 'green' : 'cyan'}>
-            {t.active ? '❯' : ' '}
-            {t.index}
-          </Text>{' '}
-          {t.name}
-          {t.fainted ? (
-            <Text color="red"> ✗</Text>
-          ) : (
-            <Text dimColor>
-              {' '}
-              {t.hp}/{t.maxhp}
-            </Text>
-          )}
-          {t.status ? <Text color="magenta"> {t.status}</Text> : null}
-          {t.speed != null ? <Text dimColor> v{t.speed}</Text> : null}
-        </Text>
-      ))}
-    </>
-  );
-}
-
 export function BattleBoard({
-  title,
   view,
+  actions,
+  cursor,
   log,
 }: {
-  title: string;
   view: BattleView;
+  actions: Action[];
+  cursor: number;
   log: ParsedMessage[];
 }) {
+  const firstSwitch = actions.findIndex((a) => a.kind === 'switch');
   return (
-    <Box flexDirection="column" flexGrow={1}>
-      <Box justifyContent="space-between" paddingX={1}>
-        <Text bold color="cyan">
-          {title}
-        </Text>
+    <Box flexDirection="column">
+      <Box justifyContent="space-between">
+        <Text dimColor>rival</Text>
         <Text dimColor>turno {view.turn}</Text>
       </Box>
+      <Mon mon={view.foe.active} />
 
-      <Box
-        flexDirection="column"
-        borderStyle="round"
-        borderColor="gray"
-        paddingX={1}
-      >
-        <Box justifyContent="flex-end">
-          <Mon mon={view.foe.active} />
-        </Box>
-        <Box marginTop={1}>
-          <Mon mon={view.me.active} />
-        </Box>
+      <Box marginTop={1}>
+        <Text dimColor>tú</Text>
+      </Box>
+      <Mon mon={view.me.active} />
+
+      <Box marginTop={1} flexDirection="column">
+        {view.waiting ? (
+          <Text dimColor>Esperando al rival…</Text>
+        ) : actions.length === 0 ? (
+          <Text dimColor>—</Text>
+        ) : (
+          actions.map((a, i) => (
+            <Box key={i} flexDirection="column">
+              {i === firstSwitch ? <Text dimColor>── cambiar ──</Text> : null}
+              <Text color={i === cursor ? 'cyan' : undefined} dimColor={a.disabled}>
+                {i === cursor ? '▶ ' : '  '}
+                {a.name} <Text dimColor>{a.detail}</Text>
+              </Text>
+            </Box>
+          ))
+        )}
       </Box>
 
-      <Box>
-        <Box
-          flexDirection="column"
-          borderStyle="round"
-          borderColor="gray"
-          paddingX={1}
-          width={38}
-        >
-          <Text bold dimColor>
-            MOVIMIENTOS
-          </Text>
-          {view.forceSwitch ? (
-            <Text color="yellow">Cambia: /choose switch N</Text>
-          ) : view.waiting ? (
-            <Text dimColor>Esperando al rival…</Text>
-          ) : view.moves.length === 0 ? (
-            <Text dimColor>—</Text>
-          ) : (
-            view.moves.map((m, i) => (
-              <Text key={i} dimColor={m.disabled}>
-                <Text color="cyan">{i + 1} </Text>
-                {m.name} <Text dimColor>{m.pp}/{m.maxpp}</Text>
-              </Text>
-            ))
-          )}
-
-          <Box marginTop={1}>
-            <Text bold dimColor>
-              EQUIPO{' '}
-            </Text>
-            <Text dimColor>(/choose switch N)</Text>
-          </Box>
-          <Team team={view.team} />
-        </Box>
-
-        <Box
-          flexDirection="column"
-          borderStyle="round"
-          borderColor="gray"
-          paddingX={1}
-          flexGrow={1}
-        >
-          <Text bold dimColor>
-            LOG
-          </Text>
-          {log.slice(-10).map((m, i) => (
-            <Text key={i} wrap="truncate-end">
+      {log.length > 0 ? (
+        <Box marginTop={1} flexDirection="column">
+          {log.slice(-5).map((m, i) => (
+            <Text key={i} wrap="truncate-end" dimColor>
               {m.body}
             </Text>
           ))}
         </Box>
-      </Box>
+      ) : null}
     </Box>
   );
 }

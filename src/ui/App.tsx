@@ -4,15 +4,17 @@ import type { Battle } from '@pkmn/client';
 import type { ConnectionStatus, ShowdownConnection } from '../net/connection';
 import { colorFor, parseLine, routeOf, type ParsedMessage } from '../protocol/message';
 import {
+  buildActions,
   createBattle,
   parseRequest,
   snapshot,
+  type Action,
   type BattleView,
 } from '../battle/battle';
 import { BattleBoard } from './BattleBoard';
 
 const MAX_PER_ROOM = 500;
-const VISIBLE = 18;
+const WIDTH = 54;
 const GLOBAL_ROOM = 'global';
 
 interface Rooms {
@@ -34,6 +36,21 @@ const STATUS_BADGE: Record<ConnectionStatus, { text: string; color: string }> = 
   error: { text: '✕ error', color: 'red' },
 };
 
+function tabLabel(id: string): string {
+  if (id.startsWith('battle-')) return '⚔ ' + (id.split('-')[1] ?? 'batalla');
+  return id;
+}
+
+function nextEnabled(actions: Action[], from: number, dir: number): number {
+  if (actions.length === 0) return 0;
+  let i = from;
+  for (let n = 0; n < actions.length; n++) {
+    i = (i + dir + actions.length) % actions.length;
+    if (!actions[i]?.disabled) return i;
+  }
+  return from;
+}
+
 export function App({ connection }: { connection: ShowdownConnection }) {
   const { exit } = useApp();
   const [status, setStatus] = useState<ConnectionStatus>('idle');
@@ -43,21 +60,31 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   });
   const [active, setActive] = useState(0);
   const [buffer, setBuffer] = useState('');
+  const [mode, setMode] = useState<'nav' | 'input'>('input');
+  const [cursor, setCursor] = useState(0);
   const [battleViews, setBattleViews] = useState<Record<string, BattleView>>({});
   const battles = useRef<Map<string, BattleEntry>>(new Map());
 
   const activeIndex = Math.min(active, rooms.order.length - 1);
   const activeId = rooms.order[activeIndex] ?? GLOBAL_ROOM;
+  const battleView = battleViews[activeId];
+  const inBattle = activeId.startsWith('battle-') && !!battleView;
+  const actions =
+    inBattle && battleView && !battleView.waiting ? buildActions(battleView) : [];
+  const curCursor = actions.length ? Math.min(cursor, actions.length - 1) : 0;
+
+  useEffect(() => {
+    setMode(activeId.startsWith('battle-') ? 'nav' : 'input');
+    setCursor(0);
+  }, [activeId]);
+
+  const switchRoom = (dir: number) =>
+    setActive((i) => Math.max(0, Math.min(rooms.order.length - 1, i + dir)));
 
   const submit = (raw: string) => {
     const text = raw.trim();
     if (!text) return;
-    const prefix = activeId === GLOBAL_ROOM ? '' : activeId;
-    if (activeId.startsWith('battle-') && /^[1-4]$/.test(text)) {
-      connection.send(`/choose move ${text}`, prefix);
-    } else {
-      connection.send(text, prefix);
-    }
+    connection.send(text, activeId === GLOBAL_ROOM ? '' : activeId);
   };
 
   useInput((ch, key) => {
@@ -66,31 +93,39 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       exit();
       return;
     }
-    if (key.tab) {
-      setActive((i) => (rooms.order.length ? (i + 1) % rooms.order.length : 0));
+    if (key.leftArrow) return switchRoom(-1);
+    if (key.rightArrow) return switchRoom(1);
+
+    if (mode === 'input') {
+      if (key.return) {
+        submit(buffer);
+        setBuffer('');
+        if (activeId.startsWith('battle-')) setMode('nav');
+        return;
+      }
+      if (key.escape) {
+        setBuffer('');
+        if (activeId.startsWith('battle-')) setMode('nav');
+        return;
+      }
+      if (key.backspace || key.delete) return setBuffer((b) => b.slice(0, -1));
+      if (key.upArrow || key.downArrow || key.tab || key.ctrl || key.meta) return;
+      if (ch) setBuffer((b) => b + ch);
       return;
     }
+
+    if (key.upArrow) return setCursor((c) => nextEnabled(actions, c, -1));
+    if (key.downArrow) return setCursor((c) => nextEnabled(actions, c, 1));
     if (key.return) {
-      submit(buffer);
-      setBuffer('');
+      const a = actions[curCursor];
+      if (a && !a.disabled) connection.send(a.command, activeId);
       return;
     }
-    if (key.backspace || key.delete) {
-      setBuffer((b) => b.slice(0, -1));
-      return;
+    if (key.escape || key.tab || key.ctrl || key.meta) return;
+    if (ch) {
+      setMode('input');
+      setBuffer(ch);
     }
-    if (
-      key.leftArrow ||
-      key.rightArrow ||
-      key.upArrow ||
-      key.downArrow ||
-      key.escape ||
-      key.ctrl ||
-      key.meta
-    ) {
-      return;
-    }
-    if (ch) setBuffer((b) => b + ch);
   });
 
   useEffect(() => {
@@ -147,91 +182,63 @@ export function App({ connection }: { connection: ShowdownConnection }) {
 
   const messages = rooms.messages[activeId] ?? [];
   const badge = STATUS_BADGE[status];
-  const battleView = battleViews[activeId];
 
   return (
-    <Box flexDirection="column">
-      <Box
-        borderStyle="round"
-        borderColor="magenta"
-        paddingX={1}
-        justifyContent="space-between"
-      >
+    <Box flexDirection="column" width={WIDTH}>
+      <Box justifyContent="space-between">
         <Text bold color="magenta">
-          PKS-TUI · Pokémon Showdown
+          PKS-TUI
         </Text>
         <Text color={badge.color}>{badge.text}</Text>
       </Box>
 
-      <Box>
-        <Box
-          flexDirection="column"
-          borderStyle="round"
-          borderColor="gray"
-          paddingX={1}
-          width={24}
-          height={VISIBLE + 2}
-        >
-          <Text bold dimColor>
-            SALAS
+      <Box flexWrap="wrap">
+        {rooms.order.map((id, i) => (
+          <Text key={id} color={i === activeIndex ? 'cyan' : 'gray'} bold={i === activeIndex}>
+            {i === activeIndex ? '▸' : ' '}
+            {tabLabel(id)}{' '}
           </Text>
-          {rooms.order.map((id, i) => {
-            const isActive = i === activeIndex;
-            const count = rooms.messages[id]?.length ?? 0;
-            return (
-              <Text
-                key={id}
-                color={isActive ? 'cyan' : undefined}
-                bold={isActive}
-                wrap="truncate-end"
-              >
-                {isActive ? '❯ ' : '  '}
-                {id} <Text dimColor>({count})</Text>
-              </Text>
-            );
-          })}
-        </Box>
+        ))}
+      </Box>
 
-        {activeId.startsWith('battle-') && battleView ? (
-          <BattleBoard title={activeId} view={battleView} log={messages} />
+      <Box
+        flexDirection="column"
+        borderStyle="round"
+        borderColor="gray"
+        paddingX={1}
+        minHeight={12}
+      >
+        {inBattle && battleView ? (
+          <BattleBoard view={battleView} actions={actions} cursor={curCursor} log={messages} />
+        ) : messages.length === 0 ? (
+          <Text dimColor>Sin mensajes…</Text>
         ) : (
-          <Box
-            flexDirection="column"
-            borderStyle="round"
-            borderColor="gray"
-            paddingX={1}
-            height={VISIBLE + 2}
-            flexGrow={1}
-          >
-            {messages.length === 0 ? (
-              <Text dimColor>Sin mensajes en «{activeId}»…</Text>
-            ) : (
-              messages.slice(-VISIBLE).map((m, i) => (
-                <Text key={i} wrap="truncate-end">
-                  <Text color={colorFor(m.type)}>{m.type || '·'}</Text>{' '}
-                  {m.body}
-                </Text>
-              ))
-            )}
-          </Box>
+          messages.slice(-14).map((m, i) => (
+            <Text key={i} wrap="truncate-end">
+              <Text color={colorFor(m.type)}>{m.type || '·'}</Text>{' '}
+              {m.body}
+            </Text>
+          ))
         )}
       </Box>
 
-      <Box paddingX={1}>
-        <Text color="cyan">❯ </Text>
-        <Text>{buffer}</Text>
-        <Text color="cyan">▏</Text>
+      <Box>
+        {mode === 'input' ? (
+          <Text>
+            <Text color="cyan">❯ </Text>
+            {buffer}
+            <Text color="cyan">▏</Text>
+          </Text>
+        ) : (
+          <Text dimColor>❯ (pulsa una tecla para escribir)</Text>
+        )}
       </Box>
 
-      <Box paddingX={1} justifyContent="space-between">
-        <Text dimColor>
-          {rooms.order.length} salas · «{activeId}»
-        </Text>
-        <Text dimColor>
-          <Text color="cyan">Tab</Text> sala · <Text color="cyan">1-4</Text>{' '}
-          atacar · <Text color="cyan">Ctrl+C</Text> salir
-        </Text>
-      </Box>
+      <Text dimColor>
+        {mode === 'nav'
+          ? '↑↓ elegir · Enter usar · ←→ sala · Ctrl+C salir'
+          : 'Enter enviar · ←→ sala · Esc cancelar · Ctrl+C salir'}
+      </Text>
     </Box>
   );
 }

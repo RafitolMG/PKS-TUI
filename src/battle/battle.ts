@@ -192,3 +192,36 @@ export function snapshot(
     forceSwitch: Boolean(request?.forceSwitch),
   };
 }
+
+export interface Action {
+  kind: 'move' | 'switch';
+  name: string;
+  detail: string;
+  command: string;
+  disabled: boolean;
+}
+
+// Menú unificado: primero los movimientos, luego los cambios disponibles.
+export function buildActions(view: BattleView): Action[] {
+  const actions: Action[] = [];
+  view.moves.forEach((m, i) => {
+    actions.push({
+      kind: 'move',
+      name: m.name,
+      detail: `${m.pp}/${m.maxpp}`,
+      command: `/choose move ${i + 1}`,
+      disabled: m.disabled,
+    });
+  });
+  for (const t of view.team) {
+    if (t.active || t.fainted) continue;
+    actions.push({
+      kind: 'switch',
+      name: t.name,
+      detail: t.speed != null ? `${t.hp}/${t.maxhp} v${t.speed}` : `${t.hp}/${t.maxhp}`,
+      command: `/choose switch ${t.index}`,
+      disabled: false,
+    });
+  }
+  return actions;
+}
