@@ -1,5 +1,6 @@
 export interface GameFormat {
-  name: string;
+  name: string; // nombre corto (sin el prefijo de generación)
+  fullName: string; // nombre completo, sin ambigüedad entre generaciones
   id: string;
   quickSearch: boolean; // equipo autogenerado + buscable en ranked
   needsTeam: boolean; // buscable en ranked pero requiere equipo
@@ -47,6 +48,7 @@ export function parseFormats(body: string): FormatSection[] {
     const searchShow = (flags & 2) !== 0;
     current.formats.push({
       name: displayName(name),
+      fullName: name,
       id: toID(name),
       quickSearch: team && searchShow,
       needsTeam: searchShow && !team,

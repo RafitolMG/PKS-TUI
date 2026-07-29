@@ -92,11 +92,14 @@ function buildHomeItems(
 ): Action[] {
   const items: Action[] = [];
 
-  const searchItem = (f: FormatSection['formats'][number]): Action => {
+  const searchItem = (
+    f: FormatSection['formats'][number],
+    label: string,
+  ): Action => {
     if (challengeTo) {
       return {
         kind: 'search',
-        name: f.name,
+        name: label,
         detail: 'retar',
         command: `/challenge ${challengeTo}, ${f.id}`,
         disabled: false,
@@ -105,7 +108,7 @@ function buildHomeItems(
     const active = searching.includes(f.id);
     return {
       kind: 'search',
-      name: f.name,
+      name: label,
       detail: active ? 'buscando…' : '',
       command: active ? `/cancelsearch ${f.id}` : `/search ${f.id}`,
       disabled: false,
@@ -134,7 +137,7 @@ function buildHomeItems(
   const quick = sections.flatMap((s) => s.formats).filter((f) => f.quickSearch);
   if (quick.length > 0) {
     items.push({ kind: 'toggle', name: '★ Partida rápida', detail: '', command: '', disabled: true });
-    for (const f of quick) items.push(searchItem(f));
+    for (const f of quick) items.push(searchItem(f, f.fullName));
   }
 
   for (const s of sections) {
@@ -149,7 +152,7 @@ function buildHomeItems(
     });
     if (open) {
       for (const f of s.formats) {
-        if (f.quickSearch) items.push(searchItem(f));
+        if (f.quickSearch) items.push(searchItem(f, f.name));
         else
           items.push({
             kind: 'search',
