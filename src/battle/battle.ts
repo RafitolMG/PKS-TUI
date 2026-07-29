@@ -1,0 +1,194 @@
+import { Battle, type Pokemon } from '@pkmn/client';
+import { Generations } from '@pkmn/data';
+import { Dex } from '@pkmn/dex';
+
+const gens = new Generations(Dex);
+const gen9 = gens.get(9);
+
+export function createBattle(): Battle {
+  return new Battle(gens);
+}
+
+export interface MonView {
+  name: string;
+  level: number;
+  hp: number;
+  maxhp: number;
+  status?: string;
+  fainted: boolean;
+  speed?: number;
+  speedRange?: { min: number; max: number };
+  boosts?: string;
+}
+
+export interface MoveView {
+  name: string;
+  pp: number;
+  maxpp: number;
+  disabled: boolean;
+}
+
+export interface TeamMon {
+  index: number;
+  name: string;
+  hp: number;
+  maxhp: number;
+  status?: string;
+  fainted: boolean;
+  active: boolean;
+  speed?: number;
+}
+
+export interface BattleView {
+  turn: number;
+  me: { name: string; active?: MonView };
+  foe: { name: string; active?: MonView };
+  moves: MoveView[];
+  team: TeamMon[];
+  waiting: boolean;
+  forceSwitch: boolean;
+}
+
+interface RequestPokemon {
+  ident?: string;
+  details?: string;
+  condition?: string;
+  active?: boolean;
+  stats?: { atk: number; def: number; spa: number; spd: number; spe: number };
+}
+
+interface RequestLike {
+  wait?: boolean;
+  forceSwitch?: unknown;
+  active?: Array<{
+    moves?: Array<{ move: string; pp?: number; maxpp?: number; disabled?: boolean }>;
+  }>;
+  side?: { id?: string; pokemon?: RequestPokemon[] };
+}
+
+export function parseRequest(json: string): RequestLike | undefined {
+  if (!json) return undefined;
+  try {
+    return JSON.parse(json) as RequestLike;
+  } catch {
+    return undefined;
+  }
+}
+
+const BOOST_LABEL: Record<string, string> = {
+  atk: 'At',
+  def: 'Def',
+  spa: 'AtEsp',
+  spd: 'DefEsp',
+  spe: 'Vel',
+  accuracy: 'Prec',
+  evasion: 'Evas',
+};
+
+function fmtBoosts(boosts: Partial<Record<string, number>>): string {
+  const parts: string[] = [];
+  for (const [stat, stage] of Object.entries(boosts)) {
+    if (!stage) continue;
+    parts.push(`${BOOST_LABEL[stat] ?? stat} ${stage > 0 ? '+' : ''}${stage}`);
+  }
+  return parts.join(' ');
+}
+
+function speciesOf(details: string): string {
+  return details.split(',')[0]?.trim() ?? details;
+}
+
+function baseSpeed(name: string): number | undefined {
+  return gen9.species.get(name)?.baseStats.spe;
+}
+
+function statValue(base: number, iv: number, ev: number, level: number, nature: number): number {
+  return Math.floor(
+    (Math.floor(((2 * base + iv + Math.floor(ev / 4)) * level) / 100) + 5) * nature,
+  );
+}
+
+function speedRange(
+  name: string,
+  level: number,
+): { min: number; max: number } | undefined {
+  const base = baseSpeed(name);
+  if (base == null) return undefined;
+  return {
+    min: statValue(base, 0, 0, level, 0.9),
+    max: statValue(base, 31, 252, level, 1.1),
+  };
+}
+
+function parseCondition(cond: string): {
+  hp: number;
+  maxhp: number;
+  status?: string;
+  fainted: boolean;
+} {
+  const [left, status] = cond.split(' ');
+  if (status === 'fnt' || left === '0') {
+    return { hp: 0, maxhp: 0, fainted: true };
+  }
+  const [hp, maxhp] = (left ?? '').split('/').map((n) => Number(n));
+  return { hp: hp || 0, maxhp: maxhp || 0, status, fainted: false };
+}
+
+function monView(p: Pokemon | null): MonView | undefined {
+  if (!p) return undefined;
+  return {
+    name: p.speciesForme,
+    level: p.level,
+    hp: p.hp,
+    maxhp: p.maxhp,
+    status: p.status,
+    fainted: p.fainted,
+    boosts: fmtBoosts(p.boosts),
+  };
+}
+
+export function snapshot(
+  battle: Battle,
+  myId: string | undefined,
+  request: RequestLike | undefined,
+): BattleView {
+  const me = myId === 'p2' ? battle.p2 : battle.p1;
+  const foe = myId === 'p2' ? battle.p1 : battle.p2;
+
+  const reqTeam = request?.side?.pokemon ?? [];
+  const team: TeamMon[] = reqTeam.map((p, i) => {
+    const c = parseCondition(p.condition ?? '');
+    return {
+      index: i + 1,
+      name: speciesOf(p.details ?? ''),
+      hp: c.hp,
+      maxhp: c.maxhp,
+      status: c.status,
+      fainted: c.fainted,
+      active: Boolean(p.active),
+      speed: p.stats?.spe,
+    };
+  });
+
+  const meMon = monView(me.active[0]);
+  if (meMon) meMon.speed = reqTeam.find((p) => p.active)?.stats?.spe;
+  const foeMon = monView(foe.active[0]);
+  if (foeMon) foeMon.speedRange = speedRange(foeMon.name, foeMon.level);
+
+  const moves: MoveView[] = (request?.active?.[0]?.moves ?? []).map((m) => ({
+    name: m.move,
+    pp: m.pp ?? 0,
+    maxpp: m.maxpp ?? 0,
+    disabled: Boolean(m.disabled),
+  }));
+
+  return {
+    turn: battle.turn,
+    me: { name: me.name || 'Tú', active: meMon },
+    foe: { name: foe.name || 'Rival', active: foeMon },
+    moves,
+    team,
+    waiting: !request || Boolean(request.wait) || !request.active,
+    forceSwitch: Boolean(request?.forceSwitch),
+  };
+}

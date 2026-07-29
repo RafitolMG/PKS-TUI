@@ -1,20 +1,29 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Box, Text, useApp, useInput } from 'ink';
+import type { Battle } from '@pkmn/client';
 import type { ConnectionStatus, ShowdownConnection } from '../net/connection';
+import { colorFor, parseLine, routeOf, type ParsedMessage } from '../protocol/message';
 import {
-  colorFor,
-  parseLine,
-  routeOf,
-  type ParsedMessage,
-} from '../protocol/message';
+  createBattle,
+  parseRequest,
+  snapshot,
+  type BattleView,
+} from '../battle/battle';
+import { BattleBoard } from './BattleBoard';
 
 const MAX_PER_ROOM = 500;
-const VISIBLE = 20;
-const GLOBAL_ROOM = 'global'; // sala de mensajes de sistema
+const VISIBLE = 18;
+const GLOBAL_ROOM = 'global';
 
 interface Rooms {
   order: string[];
   messages: Record<string, ParsedMessage[]>;
+}
+
+interface BattleEntry {
+  battle: Battle;
+  request?: ReturnType<typeof parseRequest>;
+  myId?: string;
 }
 
 const STATUS_BADGE: Record<ConnectionStatus, { text: string; color: string }> = {
@@ -25,10 +34,6 @@ const STATUS_BADGE: Record<ConnectionStatus, { text: string; color: string }> = 
   error: { text: '✕ error', color: 'red' },
 };
 
-function roomLabel(id: string): string {
-  return id;
-}
-
 export function App({ connection }: { connection: ShowdownConnection }) {
   const { exit } = useApp();
   const [status, setStatus] = useState<ConnectionStatus>('idle');
@@ -37,17 +42,55 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     messages: { [GLOBAL_ROOM]: [] },
   });
   const [active, setActive] = useState(0);
+  const [buffer, setBuffer] = useState('');
+  const [battleViews, setBattleViews] = useState<Record<string, BattleView>>({});
+  const battles = useRef<Map<string, BattleEntry>>(new Map());
 
-  useInput((input, key) => {
-    if (input === 'q' || (key.ctrl && input === 'c')) {
+  const activeIndex = Math.min(active, rooms.order.length - 1);
+  const activeId = rooms.order[activeIndex] ?? GLOBAL_ROOM;
+
+  const submit = (raw: string) => {
+    const text = raw.trim();
+    if (!text) return;
+    const prefix = activeId === GLOBAL_ROOM ? '' : activeId;
+    if (activeId.startsWith('battle-') && /^[1-4]$/.test(text)) {
+      connection.send(`/choose move ${text}`, prefix);
+    } else {
+      connection.send(text, prefix);
+    }
+  };
+
+  useInput((ch, key) => {
+    if (key.ctrl && ch === 'c') {
       connection.close();
       exit();
       return;
     }
-    if (key.leftArrow) setActive((i) => Math.max(0, i - 1));
-    if (key.rightArrow || key.tab) {
-      setActive((i) => Math.min(rooms.order.length - 1, i + 1));
+    if (key.tab) {
+      setActive((i) => (rooms.order.length ? (i + 1) % rooms.order.length : 0));
+      return;
     }
+    if (key.return) {
+      submit(buffer);
+      setBuffer('');
+      return;
+    }
+    if (key.backspace || key.delete) {
+      setBuffer((b) => b.slice(0, -1));
+      return;
+    }
+    if (
+      key.leftArrow ||
+      key.rightArrow ||
+      key.upArrow ||
+      key.downArrow ||
+      key.escape ||
+      key.ctrl ||
+      key.meta
+    ) {
+      return;
+    }
+    if (ch) setBuffer((b) => b + ch);
   });
 
   useEffect(() => {
@@ -55,6 +98,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     const onLine = (line: string, room: string) => {
       const msg = parseLine(line);
       const id = routeOf(msg.type, room);
+
       setRooms((prev) => {
         const existing = prev.messages[id] ?? [];
         const merged = [...existing, msg];
@@ -65,6 +109,26 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           messages: { ...prev.messages, [id]: capped },
         };
       });
+
+      if (id.startsWith('battle-')) {
+        let entry = battles.current.get(id);
+        if (!entry) {
+          entry = { battle: createBattle() };
+          battles.current.set(id, entry);
+        }
+        if (msg.type === 'request') {
+          entry.request = parseRequest(msg.body);
+          entry.myId = entry.request?.side?.id ?? entry.myId;
+        } else {
+          try {
+            entry.battle.add(line);
+          } catch {
+            // líneas de la sala que no son de batalla
+          }
+        }
+        const view = snapshot(entry.battle, entry.myId, entry.request);
+        setBattleViews((prev) => ({ ...prev, [id]: view }));
+      }
     };
     const onError = (err: Error) => onLine(`|error|${err.message}`, '');
 
@@ -81,11 +145,9 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     };
   }, [connection]);
 
-  const activeIndex = Math.min(active, rooms.order.length - 1);
-  const activeId = rooms.order[activeIndex] ?? GLOBAL_ROOM;
   const messages = rooms.messages[activeId] ?? [];
-  const visible = messages.slice(-VISIBLE);
   const badge = STATUS_BADGE[status];
+  const battleView = battleViews[activeId];
 
   return (
     <Box flexDirection="column">
@@ -118,50 +180,56 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             const count = rooms.messages[id]?.length ?? 0;
             return (
               <Text
-                key={id || 'global'}
+                key={id}
                 color={isActive ? 'cyan' : undefined}
                 bold={isActive}
                 wrap="truncate-end"
               >
                 {isActive ? '❯ ' : '  '}
-                {roomLabel(id)} <Text dimColor>({count})</Text>
+                {id} <Text dimColor>({count})</Text>
               </Text>
             );
           })}
         </Box>
 
-        <Box
-          flexDirection="column"
-          borderStyle="round"
-          borderColor="gray"
-          paddingX={1}
-          height={VISIBLE + 2}
-          flexGrow={1}
-        >
-          {visible.length === 0 ? (
-            <Text dimColor>Sin mensajes en «{roomLabel(activeId)}»…</Text>
-          ) : (
-            visible.map((m, i) => (
-              <Text
-                key={messages.length - visible.length + i}
-                wrap="truncate-end"
-              >
-                <Text color={colorFor(m.type)}>{m.type || '·'}</Text>
-                <Text dimColor> │ </Text>
-                {m.body}
-              </Text>
-            ))
-          )}
-        </Box>
+        {activeId.startsWith('battle-') && battleView ? (
+          <BattleBoard title={activeId} view={battleView} log={messages} />
+        ) : (
+          <Box
+            flexDirection="column"
+            borderStyle="round"
+            borderColor="gray"
+            paddingX={1}
+            height={VISIBLE + 2}
+            flexGrow={1}
+          >
+            {messages.length === 0 ? (
+              <Text dimColor>Sin mensajes en «{activeId}»…</Text>
+            ) : (
+              messages.slice(-VISIBLE).map((m, i) => (
+                <Text key={i} wrap="truncate-end">
+                  <Text color={colorFor(m.type)}>{m.type || '·'}</Text>{' '}
+                  {m.body}
+                </Text>
+              ))
+            )}
+          </Box>
+        )}
+      </Box>
+
+      <Box paddingX={1}>
+        <Text color="cyan">❯ </Text>
+        <Text>{buffer}</Text>
+        <Text color="cyan">▏</Text>
       </Box>
 
       <Box paddingX={1} justifyContent="space-between">
         <Text dimColor>
-          {rooms.order.length} salas · {messages.length} mensajes aquí
+          {rooms.order.length} salas · «{activeId}»
         </Text>
         <Text dimColor>
-          <Text color="cyan">←/→</Text> cambiar sala · <Text color="cyan">q</Text>{' '}
-          salir
+          <Text color="cyan">Tab</Text> sala · <Text color="cyan">1-4</Text>{' '}
+          atacar · <Text color="cyan">Ctrl+C</Text> salir
         </Text>
       </Box>
     </Box>
