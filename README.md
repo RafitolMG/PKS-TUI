@@ -87,3 +87,11 @@ Capas previstas al escalar a cliente completo (aún no creadas):
 6. Pulir (colores por tipo, barras de vida).
 7. Conectar al servidor oficial con login real (`@pkmn/login`).
 8. Escalar: menú, constructor de equipos, chat, ladder.
+
+## Licencia
+
+Publicado bajo **GPL-3.0-or-later** (ver [LICENSE](LICENSE)).
+
+Proyecto fan sin ánimo de lucro. No está afiliado ni respaldado por Nintendo,
+Game Freak ni The Pokémon Company. «Pokémon» y los nombres relacionados son
+marcas de sus respectivos propietarios.
