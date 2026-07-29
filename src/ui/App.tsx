@@ -88,28 +88,20 @@ function buildHomeItems(
   searching: string[],
   expanded: Set<string>,
   challenges: Record<string, string>,
+  challengeTo: string | null,
 ): Action[] {
   const items: Action[] = [];
 
-  items.push({
-    kind: 'challenge',
-    name: '＋ Retar a un usuario…',
-    detail: '',
-    command: 'challenge:',
-    disabled: false,
-  });
-
-  for (const [user, format] of Object.entries(challenges)) {
-    items.push({
-      kind: 'search',
-      name: `Aceptar reto de ${user}`,
-      detail: format,
-      command: `/accept ${user}`,
-      disabled: false,
-    });
-  }
-
   const searchItem = (f: FormatSection['formats'][number]): Action => {
+    if (challengeTo) {
+      return {
+        kind: 'search',
+        name: f.name,
+        detail: 'retar',
+        command: `/challenge ${challengeTo}, ${f.id}`,
+        disabled: false,
+      };
+    }
     const active = searching.includes(f.id);
     return {
       kind: 'search',
@@ -119,6 +111,25 @@ function buildHomeItems(
       disabled: false,
     };
   };
+
+  if (!challengeTo) {
+    items.push({
+      kind: 'challenge',
+      name: '＋ Retar a un usuario…',
+      detail: '',
+      command: 'challenge:',
+      disabled: false,
+    });
+    for (const [user, format] of Object.entries(challenges)) {
+      items.push({
+        kind: 'search',
+        name: `Aceptar reto de ${user}`,
+        detail: format,
+        command: `/accept ${user}`,
+        disabled: false,
+      });
+    }
+  }
 
   const quick = sections.flatMap((s) => s.formats).filter((f) => f.quickSearch);
   if (quick.length > 0) {
@@ -195,6 +206,8 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   const [searching, setSearching] = useState<string[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [challenges, setChallenges] = useState<Record<string, string>>({});
+  const [challengeTo, setChallengeTo] = useState<string | null>(null);
+  const [inputPurpose, setInputPurpose] = useState<'command' | 'challenge'>('command');
   const [lastError, setLastError] = useState('');
   const battles = useRef<Map<string, BattleEntry>>(new Map());
   const usernameRef = useRef('');
@@ -206,7 +219,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     inBattle && battleView && !battleView.waiting && !ended
       ? buildActions(battleView)
       : activeId === GLOBAL_ROOM
-        ? buildHomeItems(formats, searching, expanded, challenges)
+        ? buildHomeItems(formats, searching, expanded, challenges, challengeTo)
         : [];
   const curCursor = effectiveCursor(actions, cursor);
   const rootWidth = inBattle ? cols : Math.min(cols, 64);
@@ -216,6 +229,8 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   useEffect(() => {
     setMode(isNavRoom(activeId) ? 'nav' : 'input');
     setBuffer('');
+    setInputPurpose('command');
+    setChallengeTo(null);
   }, [activeId]);
 
   // Reinicia el cursor al empezar un turno nuevo / cambio forzado / preview.
@@ -303,6 +318,14 @@ export function App({ connection }: { connection: ShowdownConnection }) {
 
     if (mode === 'input') {
       if (key.return) {
+        if (inputPurpose === 'challenge') {
+          const user = buffer.trim();
+          setInputPurpose('command');
+          setBuffer('');
+          if (user) setChallengeTo(user);
+          setMode('nav');
+          return;
+        }
         submit(buffer);
         setBuffer('');
         if (isNavRoom(activeId)) setMode('nav');
@@ -314,6 +337,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       }
       if (key.escape) {
         setBuffer('');
+        setInputPurpose('command');
         if (isNavRoom(activeId)) setMode('nav');
         return;
       }
@@ -339,8 +363,9 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         return;
       }
       if (a.kind === 'challenge') {
+        setInputPurpose('challenge');
         setMode('input');
-        setBuffer('/challenge ');
+        setBuffer('');
         return;
       }
       if (inBattle && (a.kind === 'move' || a.kind === 'switch')) {
@@ -348,8 +373,18 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         setPending((p) => ({ ...p, [activeId]: true }));
       }
       if (a.command) {
-        connection.send(a.command, activeId === GLOBAL_ROOM ? '' : activeId);
+        const prefix = activeId === GLOBAL_ROOM ? '' : activeId;
+        // retar/aceptar necesita fijar el equipo (null para formatos random)
+        if (a.command.startsWith('/challenge') || a.command.startsWith('/accept')) {
+          connection.send('/utm null', '');
+        }
+        connection.send(a.command, prefix);
+        if (challengeTo) setChallengeTo(null);
       }
+      return;
+    }
+    if (key.escape) {
+      if (challengeTo) setChallengeTo(null);
       return;
     }
     if (key.tab) {
@@ -385,9 +420,23 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           const j = JSON.parse(msg.body) as {
             challengesFrom?: Record<string, string>;
           };
-          setChallenges(j.challengesFrom ?? {});
+          setChallenges((c) => ({ ...c, ...(j.challengesFrom ?? {}) }));
         } catch {
           // ignore
+        }
+      } else if (msg.type === 'pm') {
+        // Los retos entrantes llegan como PM: |pm|EMISOR|YO|/challenge FORMATO
+        const p = msg.body.split('|');
+        const sender = (p[0] ?? '').replace(/^[^A-Za-z0-9]+/, '').trim();
+        const content = p[2] ?? '';
+        if (content.startsWith('/challenge') && toID(sender) !== toID(usernameRef.current)) {
+          const format = content.slice('/challenge'.length).trim();
+          setChallenges((c) => {
+            const next = { ...c };
+            if (format) next[sender] = format;
+            else delete next[sender];
+            return next;
+          });
         }
       }
 
@@ -560,6 +609,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             cursor={curCursor}
             username={username}
             searching={searching}
+            challengeTo={challengeTo}
             rows={logLines}
           />
         </Box>
@@ -578,7 +628,9 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       <Box>
         {mode === 'input' ? (
           <>
-            <Text color="cyan">❯ </Text>
+            <Text color="cyan">
+              {inputPurpose === 'challenge' ? 'Retar a: ' : '❯ '}
+            </Text>
             <Box flexGrow={1}>
               <Text wrap="truncate-start">{buffer}</Text>
             </Box>

@@ -6,12 +6,14 @@ export function Home({
   cursor,
   username,
   searching,
+  challengeTo,
   rows,
 }: {
   items: Action[];
   cursor: number;
   username: string;
   searching: string[];
+  challengeTo?: string | null;
   rows?: number;
 }) {
   const WINDOW = Math.max(6, (rows ?? 14) - 3);
@@ -29,7 +31,11 @@ export function Home({
           {username || '—'}
         </Text>
       </Text>
-      {searching.length > 0 ? (
+      {challengeTo ? (
+        <Text color="green">
+          Retando a <Text bold>{challengeTo}</Text> · elige modo · Esc cancela
+        </Text>
+      ) : searching.length > 0 ? (
         <Text color="yellow">Buscando: {searching.join(', ')} · Enter cancela</Text>
       ) : (
         <Text dimColor>Enter despliega una categoría o busca partida</Text>
