@@ -1,6 +1,7 @@
 import { Battle, type Pokemon } from '@pkmn/client';
 import { Generations } from '@pkmn/data';
 import { Dex } from '@pkmn/dex';
+import { LogFormatter } from '@pkmn/view';
 
 const gens = new Generations(Dex);
 const gen9 = gens.get(9);
@@ -314,4 +315,52 @@ export function buildActions(view: BattleView): Action[] {
     }
   }
   return actions;
+}
+
+// --- Log de batalla legible (vía @pkmn/view) ---
+
+export function createFormatter(battle: Battle, myId?: string): LogFormatter {
+  return new LogFormatter((myId ?? 'p1') as LogFormatter['perspective'], battle);
+}
+
+export function setPerspective(formatter: LogFormatter, myId: string): void {
+  formatter.perspective = myId as LogFormatter['perspective'];
+}
+
+function parseProtocol(line: string): {
+  args: string[];
+  kwArgs: Record<string, string>;
+} {
+  const args: string[] = [];
+  const kwArgs: Record<string, string> = {};
+  for (const part of line.slice(1).split('|')) {
+    const m = /^\[([a-z]+)\]\s?(.*)$/.exec(part);
+    if (m && args.length > 0) kwArgs[m[1]!] = m[2]!;
+    else args.push(part);
+  }
+  return { args, kwArgs };
+}
+
+// Convierte una línea del protocolo en texto claro estilo Showdown, usando el
+// Battle como tracker. Devuelve las líneas resultantes (vacío si no hay texto).
+export function formatLogLine(formatter: LogFormatter, line: string): string[] {
+  if (!line.startsWith('|')) return [];
+  const { args, kwArgs } = parseProtocol(line);
+  const ft = formatter.formatText.bind(formatter) as (a: unknown, k: unknown) => string;
+  let text = '';
+  try {
+    text = ft(args, kwArgs);
+  } catch {
+    return [];
+  }
+  return text
+    .split('\n')
+    .map((l) =>
+      l
+        .replace(/\*\*/g, '') // marcas de negrita
+        .replace(/\|\|[^|]*\|\|([^|]*)\|\|/g, '$1') // ||hp exacto||porcentaje|| -> porcentaje
+        .replace(/\|\|/g, '')
+        .trim(),
+    )
+    .filter((l) => l.length > 0);
 }

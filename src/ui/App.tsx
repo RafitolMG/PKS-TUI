@@ -6,11 +6,15 @@ import { parseLine, routeOf, type ParsedMessage } from '../protocol/message';
 import {
   buildActions,
   createBattle,
+  createFormatter,
+  formatLogLine,
   parseRequest,
+  setPerspective,
   snapshot,
   type Action,
   type BattleView,
 } from '../battle/battle';
+import type { LogFormatter } from '@pkmn/view';
 import { BattleBoard } from './BattleBoard';
 import { ChatLog } from './ChatLog';
 import { Home } from './Home';
@@ -26,6 +30,8 @@ interface Rooms {
 
 interface BattleEntry {
   battle: Battle;
+  formatter: LogFormatter;
+  log: string[];
   request?: ReturnType<typeof parseRequest>;
   myId?: string;
 }
@@ -107,6 +113,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   const [mode, setMode] = useState<'nav' | 'input'>('input');
   const [cursor, setCursor] = useState(0);
   const [battleViews, setBattleViews] = useState<Record<string, BattleView>>({});
+  const [battleLogs, setBattleLogs] = useState<Record<string, string[]>>({});
   const [battleResults, setBattleResults] = useState<Record<string, BattleResult>>({});
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [formats, setFormats] = useState<FormatSection[]>([]);
@@ -151,6 +158,11 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     if (id === GLOBAL_ROOM) return;
     battles.current.delete(id);
     setBattleViews((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setBattleLogs((prev) => {
       const next = { ...prev };
       delete next[id];
       return next;
@@ -286,19 +298,22 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       if (id.startsWith('battle-')) {
         let entry = battles.current.get(id);
         if (!entry) {
-          entry = { battle: createBattle() };
+          const battle = createBattle();
+          entry = { battle, formatter: createFormatter(battle), log: [] };
           battles.current.set(id, entry);
           setActiveId(id); // autofoco a la batalla recién iniciada
         }
         if (msg.type === 'request') {
           entry.request = parseRequest(msg.body);
           entry.myId = entry.request?.side?.id ?? entry.myId;
+          if (entry.myId) setPerspective(entry.formatter, entry.myId);
           setPending((p) => ({ ...p, [id]: false }));
         } else {
           if (line.startsWith('|player|')) {
             const parts = line.split('|');
             if (parts[3] && toID(parts[3]) === toID(usernameRef.current)) {
               entry.myId = parts[2];
+              if (entry.myId) setPerspective(entry.formatter, entry.myId);
             }
           }
           if (msg.type === 'win') {
@@ -310,6 +325,21 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           } else if (msg.type === 'tie') {
             setBattleResults((r) => ({ ...r, [id]: { outcome: 'tie', winner: '' } }));
           }
+          // registro legible ANTES de aplicar la línea (los cambios necesitan
+          // saber quién sale del campo)
+          let out = formatLogLine(entry.formatter, line);
+          if (out.length === 0 && (msg.type === 'c' || msg.type === 'c:')) {
+            const p = msg.body.split('|');
+            const user = (msg.type === 'c:' ? p[1] : p[0]) ?? '';
+            const text = (msg.type === 'c:' ? p.slice(2) : p.slice(1)).join('|');
+            out = [`${user.replace(/^[^A-Za-z0-9]+/, '')}: ${text}`];
+          }
+          if (out.length > 0) {
+            entry.log.push(...out);
+            if (entry.log.length > MAX_PER_ROOM) {
+              entry.log.splice(0, entry.log.length - MAX_PER_ROOM);
+            }
+          }
           try {
             entry.battle.add(line);
           } catch {
@@ -318,6 +348,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         }
         const view = snapshot(entry.battle, entry.myId, entry.request);
         setBattleViews((prev) => ({ ...prev, [id]: view }));
+        setBattleLogs((prev) => ({ ...prev, [id]: entry.log.slice() }));
       }
     };
     const onError = (err: Error) => setLastError(err.message);
@@ -386,9 +417,13 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             minHeight={20}
           >
             <Text bold dimColor>
-              CHAT / LOG
+              REGISTRO
             </Text>
-            <ChatLog messages={messages} lines={16} />
+            {(battleLogs[activeId] ?? []).slice(-16).map((l, i) => (
+              <Text key={i} wrap="truncate-end">
+                {l}
+              </Text>
+            ))}
           </Box>
         </Box>
       ) : activeId === GLOBAL_ROOM ? (
