@@ -136,6 +136,12 @@ function Menu({
             {i === cursor ? '▶ ' : '  '}
             {a.name} <Text dimColor>{a.detail}</Text>
           </Text>
+          {i === cursor && a.kind === 'switch' && a.moves && a.moves.length > 0 ? (
+            <Text dimColor wrap="truncate-end">
+              {'  ↳ '}
+              {a.moves.join(', ')}
+            </Text>
+          ) : null}
         </Box>
       ))}
       {!view.canSwitch && !view.forceSwitch && !view.teamPreview ? (
@@ -150,15 +156,22 @@ export function BattleBoard({
   actions,
   cursor,
   result,
+  timer,
 }: {
   view: BattleView;
   actions: Action[];
   cursor: number;
   result?: BattleResult;
+  timer?: { on: boolean; text: string };
 }) {
   return (
     <Box flexDirection="column">
       <FieldLine field={view.field} />
+      {timer?.on ? (
+        <Text color="yellow" wrap="truncate-end">
+          timer · {timer.text}
+        </Text>
+      ) : null}
 
       <Box justifyContent="space-between">
         <Text dimColor>rival</Text>

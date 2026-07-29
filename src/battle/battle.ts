@@ -39,6 +39,7 @@ export interface TeamMon {
   fainted: boolean;
   active: boolean;
   speed?: number;
+  moves: string[];
 }
 
 export interface BattleView {
@@ -61,6 +62,7 @@ interface RequestPokemon {
   condition?: string;
   active?: boolean;
   stats?: { atk: number; def: number; spa: number; spd: number; spe: number };
+  moves?: string[];
 }
 
 interface RequestLike {
@@ -112,6 +114,10 @@ function speciesOf(details: string): string {
 
 function baseSpeed(name: string): number | undefined {
   return gen9.species.get(name)?.baseStats.spe;
+}
+
+function moveName(id: string): string {
+  return gen9.moves.get(id)?.name ?? id;
 }
 
 function statValue(base: number, iv: number, ev: number, level: number, nature: number): number {
@@ -228,6 +234,7 @@ export function snapshot(
       fainted: c.fainted,
       active: Boolean(p.active),
       speed: p.stats?.spe,
+      moves: (p.moves ?? []).map(moveName),
     };
   });
 
@@ -277,6 +284,7 @@ export interface Action {
   detail: string;
   command: string;
   disabled: boolean;
+  moves?: string[];
 }
 
 // Menú unificado: primero los movimientos, luego los cambios disponibles.
@@ -311,6 +319,7 @@ export function buildActions(view: BattleView): Action[] {
         detail: t.speed != null ? `${t.hp}/${t.maxhp} v${t.speed}` : `${t.hp}/${t.maxhp}`,
         command: `/choose switch ${t.index}`,
         disabled: false,
+        moves: t.moves,
       });
     }
   }

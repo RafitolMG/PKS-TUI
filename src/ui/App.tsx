@@ -116,6 +116,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   const [battleLogs, setBattleLogs] = useState<Record<string, string[]>>({});
   const [battleResults, setBattleResults] = useState<Record<string, BattleResult>>({});
   const [pending, setPending] = useState<Record<string, boolean>>({});
+  const [timers, setTimers] = useState<Record<string, { on: boolean; text: string }>>({});
   const [formats, setFormats] = useState<FormatSection[]>([]);
   const [username, setUsername] = useState('');
   const [searching, setSearching] = useState<string[]>([]);
@@ -167,6 +168,11 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       delete next[id];
       return next;
     });
+    setTimers((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
     setBattleResults((prev) => {
       const next = { ...prev };
       delete next[id];
@@ -206,6 +212,12 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     }
     if (key.ctrl && ch === 'w') {
       closeRoom(activeId);
+      return;
+    }
+    if (key.ctrl && ch === 't') {
+      if (activeId.startsWith('battle-')) {
+        connection.send(`/timer ${timers[activeId]?.on ? 'off' : 'on'}`, activeId);
+      }
       return;
     }
     if (key.leftArrow || key.rightArrow) {
@@ -325,19 +337,26 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           } else if (msg.type === 'tie') {
             setBattleResults((r) => ({ ...r, [id]: { outcome: 'tie', winner: '' } }));
           }
-          // registro legible ANTES de aplicar la línea (los cambios necesitan
-          // saber quién sale del campo)
-          let out = formatLogLine(entry.formatter, line);
-          if (out.length === 0 && (msg.type === 'c' || msg.type === 'c:')) {
-            const p = msg.body.split('|');
-            const user = (msg.type === 'c:' ? p[1] : p[0]) ?? '';
-            const text = (msg.type === 'c:' ? p.slice(2) : p.slice(1)).join('|');
-            out = [`${user.replace(/^[^A-Za-z0-9]+/, '')}: ${text}`];
-          }
-          if (out.length > 0) {
-            entry.log.push(...out);
-            if (entry.log.length > MAX_PER_ROOM) {
-              entry.log.splice(0, entry.log.length - MAX_PER_ROOM);
+          if (msg.type === 'inactive' || msg.type === 'inactiveoff') {
+            setTimers((t) => ({
+              ...t,
+              [id]: { on: msg.type === 'inactive', text: msg.body },
+            }));
+          } else {
+            // registro legible ANTES de aplicar la línea (los cambios
+            // necesitan saber quién sale del campo)
+            let out = formatLogLine(entry.formatter, line);
+            if (out.length === 0 && (msg.type === 'c' || msg.type === 'c:')) {
+              const p = msg.body.split('|');
+              const user = (msg.type === 'c:' ? p[1] : p[0]) ?? '';
+              const text = (msg.type === 'c:' ? p.slice(2) : p.slice(1)).join('|');
+              out = [`${user.replace(/^[^A-Za-z0-9]+/, '')}: ${text}`];
+            }
+            if (out.length > 0) {
+              entry.log.push(...out);
+              if (entry.log.length > MAX_PER_ROOM) {
+                entry.log.splice(0, entry.log.length - MAX_PER_ROOM);
+              }
             }
           }
           try {
@@ -406,6 +425,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
               actions={actions}
               cursor={curCursor}
               result={ended}
+              timer={timers[activeId]}
             />
           </Box>
           <Box
@@ -468,9 +488,11 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       </Box>
 
       <Text dimColor>
-        {mode === 'nav'
-          ? '↑↓ elegir · Enter aceptar · Tab escribir · ←→ sala · Ctrl+W cerrar · Ctrl+C salir'
-          : 'Enter enviar · Tab volver · ←→ sala · Ctrl+C salir'}
+        {mode === 'input'
+          ? 'Enter enviar · Tab volver · ←→ sala · Ctrl+C salir'
+          : inBattle
+            ? '↑↓ elegir · Enter · Tab chat · Ctrl+T timer · Ctrl+W cerrar · ←→ sala'
+            : '↑↓ elegir · Enter buscar · Tab escribir · ←→ sala · Ctrl+C salir'}
       </Text>
     </Box>
   );
