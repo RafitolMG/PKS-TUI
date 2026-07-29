@@ -19,6 +19,7 @@ export interface MonView {
   speed?: number;
   speedRange?: { min: number; max: number };
   boosts?: string;
+  tera?: string;
 }
 
 export interface MoveView {
@@ -48,6 +49,9 @@ export interface BattleView {
   team: TeamMon[];
   waiting: boolean;
   forceSwitch: boolean;
+  canSwitch: boolean;
+  teamPreview: boolean;
+  singles: boolean;
 }
 
 interface RequestPokemon {
@@ -60,8 +64,11 @@ interface RequestPokemon {
 
 interface RequestLike {
   wait?: boolean;
+  teamPreview?: boolean;
   forceSwitch?: unknown;
   active?: Array<{
+    trapped?: boolean;
+    maybeTrapped?: boolean;
     moves?: Array<{ move: string; pp?: number; maxpp?: number; disabled?: boolean }>;
   }>;
   side?: { id?: string; pokemon?: RequestPokemon[] };
@@ -86,9 +93,12 @@ const BOOST_LABEL: Record<string, string> = {
   evasion: 'Evas',
 };
 
+const STAT_ORDER = ['atk', 'def', 'spa', 'spd', 'spe', 'accuracy', 'evasion'];
+
 function fmtBoosts(boosts: Partial<Record<string, number>>): string {
   const parts: string[] = [];
-  for (const [stat, stage] of Object.entries(boosts)) {
+  for (const stat of STAT_ORDER) {
+    const stage = boosts[stat];
     if (!stage) continue;
     parts.push(`${BOOST_LABEL[stat] ?? stat} ${stage > 0 ? '+' : ''}${stage}`);
   }
@@ -147,6 +157,7 @@ function monView(p: Pokemon | null): MonView | undefined {
     status: p.status,
     fainted: p.fainted,
     boosts: fmtBoosts(p.boosts),
+    tera: p.terastallized,
   };
 }
 
@@ -231,6 +242,11 @@ export function snapshot(
     disabled: Boolean(m.disabled),
   }));
 
+  const fs = request?.forceSwitch;
+  const forceSwitch = Array.isArray(fs) ? fs.some(Boolean) : Boolean(fs);
+  const trapped = Boolean(request?.active?.[0]?.trapped);
+  const teamPreview = Boolean(request?.teamPreview);
+
   const f = battle.field;
   return {
     turn: battle.turn,
@@ -246,8 +262,11 @@ export function snapshot(
     waiting:
       !request ||
       Boolean(request.wait) ||
-      (!request.active && !request.forceSwitch),
-    forceSwitch: Boolean(request?.forceSwitch),
+      (!request.active && !forceSwitch && !teamPreview),
+    forceSwitch,
+    canSwitch: forceSwitch || (!!request?.active && !trapped),
+    teamPreview,
+    singles: battle.gameType === 'singles',
   };
 }
 
@@ -261,6 +280,17 @@ export interface Action {
 
 // Menú unificado: primero los movimientos, luego los cambios disponibles.
 export function buildActions(view: BattleView): Action[] {
+  if (view.teamPreview) {
+    return [
+      {
+        kind: 'move',
+        name: 'Empezar (orden por defecto)',
+        detail: '',
+        command: '/choose default',
+        disabled: false,
+      },
+    ];
+  }
   const actions: Action[] = [];
   view.moves.forEach((m, i) => {
     actions.push({
@@ -271,15 +301,17 @@ export function buildActions(view: BattleView): Action[] {
       disabled: m.disabled,
     });
   });
-  for (const t of view.team) {
-    if (t.active || t.fainted) continue;
-    actions.push({
-      kind: 'switch',
-      name: t.name,
-      detail: t.speed != null ? `${t.hp}/${t.maxhp} v${t.speed}` : `${t.hp}/${t.maxhp}`,
-      command: `/choose switch ${t.index}`,
-      disabled: false,
-    });
+  if (view.canSwitch) {
+    for (const t of view.team) {
+      if (t.active || t.fainted) continue;
+      actions.push({
+        kind: 'switch',
+        name: t.name,
+        detail: t.speed != null ? `${t.hp}/${t.maxhp} v${t.speed}` : `${t.hp}/${t.maxhp}`,
+        command: `/choose switch ${t.index}`,
+        disabled: false,
+      });
+    }
   }
   return actions;
 }
