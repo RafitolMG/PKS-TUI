@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Box, Text, useApp, useInput } from 'ink';
 import type { Battle } from '@pkmn/client';
 import type { ConnectionStatus, ShowdownConnection } from '../net/connection';
-import { colorFor, parseLine, routeOf, type ParsedMessage } from '../protocol/message';
+import { parseLine, routeOf, type ParsedMessage } from '../protocol/message';
 import {
   buildActions,
   createBattle,
@@ -12,9 +12,9 @@ import {
   type BattleView,
 } from '../battle/battle';
 import { BattleBoard } from './BattleBoard';
+import { ChatLog } from './ChatLog';
 
 const MAX_PER_ROOM = 500;
-const WIDTH = 54;
 const GLOBAL_ROOM = 'global';
 
 interface Rooms {
@@ -72,6 +72,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   const actions =
     inBattle && battleView && !battleView.waiting ? buildActions(battleView) : [];
   const curCursor = actions.length ? Math.min(cursor, actions.length - 1) : 0;
+  const rootWidth = inBattle ? 84 : 54;
 
   useEffect(() => {
     setMode(activeId.startsWith('battle-') ? 'nav' : 'input');
@@ -184,7 +185,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   const badge = STATUS_BADGE[status];
 
   return (
-    <Box flexDirection="column" width={WIDTH}>
+    <Box flexDirection="column" width={rootWidth}>
       <Box justifyContent="space-between">
         <Text bold color="magenta">
           PKS-TUI
@@ -201,26 +202,41 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         ))}
       </Box>
 
-      <Box
-        flexDirection="column"
-        borderStyle="round"
-        borderColor="gray"
-        paddingX={1}
-        minHeight={12}
-      >
-        {inBattle && battleView ? (
-          <BattleBoard view={battleView} actions={actions} cursor={curCursor} log={messages} />
-        ) : messages.length === 0 ? (
-          <Text dimColor>Sin mensajes…</Text>
-        ) : (
-          messages.slice(-14).map((m, i) => (
-            <Text key={i} wrap="truncate-end">
-              <Text color={colorFor(m.type)}>{m.type || '·'}</Text>{' '}
-              {m.body}
+      {inBattle && battleView ? (
+        <Box>
+          <Box
+            flexDirection="column"
+            borderStyle="round"
+            borderColor="gray"
+            paddingX={1}
+            width={40}
+          >
+            <BattleBoard view={battleView} actions={actions} cursor={curCursor} />
+          </Box>
+          <Box
+            flexDirection="column"
+            borderStyle="round"
+            borderColor="gray"
+            paddingX={1}
+            flexGrow={1}
+          >
+            <Text bold dimColor>
+              CHAT / LOG
             </Text>
-          ))
-        )}
-      </Box>
+            <ChatLog messages={messages} lines={16} />
+          </Box>
+        </Box>
+      ) : (
+        <Box
+          flexDirection="column"
+          borderStyle="round"
+          borderColor="gray"
+          paddingX={1}
+          minHeight={12}
+        >
+          <ChatLog messages={messages} lines={14} />
+        </Box>
+      )}
 
       <Box>
         {mode === 'input' ? (

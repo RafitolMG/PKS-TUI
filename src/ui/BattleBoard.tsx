@@ -1,6 +1,5 @@
 import { Box, Text } from 'ink';
 import type { Action, BattleView, MonView } from '../battle/battle';
-import type { ParsedMessage } from '../protocol/message';
 
 const BAR = 14;
 
@@ -8,6 +7,38 @@ function hpColor(ratio: number): string {
   if (ratio > 0.5) return 'green';
   if (ratio > 0.2) return 'yellow';
   return 'red';
+}
+
+function weatherColor(w: string): string {
+  if (w === 'Sol' || w === 'Sol intenso' || w === 'Arena') return 'yellow';
+  if (w === 'Lluvia' || w === 'Diluvio') return 'blue';
+  if (w === 'Nieve' || w === 'Granizo') return 'cyan';
+  return 'white';
+}
+
+function FieldLine({ field }: { field: BattleView['field'] }) {
+  const parts: Array<{ t: string; c: string }> = [];
+  if (field.weather) parts.push({ t: field.weather, c: weatherColor(field.weather) });
+  if (field.terrain) parts.push({ t: field.terrain, c: 'green' });
+  for (const r of field.rooms) parts.push({ t: r, c: 'magenta' });
+  if (parts.length === 0) return null;
+  return (
+    <Box>
+      {parts.map((p, i) => (
+        <Text key={i}>
+          {i > 0 ? <Text dimColor> · </Text> : null}
+          <Text color={p.c}>{p.t}</Text>
+        </Text>
+      ))}
+    </Box>
+  );
+}
+
+function Conditions({ list }: { list: string[] }) {
+  if (list.length === 0) {
+    return null;
+  }
+  return <Text color="redBright">▲ {list.join(' · ')}</Text>;
 }
 
 function Mon({ mon }: { mon?: MonView }) {
@@ -51,26 +82,28 @@ export function BattleBoard({
   view,
   actions,
   cursor,
-  log,
 }: {
   view: BattleView;
   actions: Action[];
   cursor: number;
-  log: ParsedMessage[];
 }) {
   const firstSwitch = actions.findIndex((a) => a.kind === 'switch');
   return (
     <Box flexDirection="column">
+      <FieldLine field={view.field} />
+
       <Box justifyContent="space-between">
         <Text dimColor>rival</Text>
         <Text dimColor>turno {view.turn}</Text>
       </Box>
       <Mon mon={view.foe.active} />
+      <Conditions list={view.foe.conditions} />
 
       <Box marginTop={1}>
         <Text dimColor>tú</Text>
       </Box>
       <Mon mon={view.me.active} />
+      <Conditions list={view.me.conditions} />
 
       <Box marginTop={1} flexDirection="column">
         {view.waiting ? (
@@ -89,16 +122,6 @@ export function BattleBoard({
           ))
         )}
       </Box>
-
-      {log.length > 0 ? (
-        <Box marginTop={1} flexDirection="column">
-          {log.slice(-5).map((m, i) => (
-            <Text key={i} wrap="truncate-end" dimColor>
-              {m.body}
-            </Text>
-          ))}
-        </Box>
-      ) : null}
     </Box>
   );
 }

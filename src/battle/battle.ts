@@ -41,8 +41,9 @@ export interface TeamMon {
 
 export interface BattleView {
   turn: number;
-  me: { name: string; active?: MonView };
-  foe: { name: string; active?: MonView };
+  me: { name: string; active?: MonView; conditions: string[] };
+  foe: { name: string; active?: MonView; conditions: string[] };
+  field: { weather?: string; terrain?: string; rooms: string[] };
   moves: MoveView[];
   team: TeamMon[];
   waiting: boolean;
@@ -147,6 +148,52 @@ function monView(p: Pokemon | null): MonView | undefined {
   };
 }
 
+const WEATHER_LABEL: Record<string, string> = {
+  Sun: 'Sol',
+  Rain: 'Lluvia',
+  Sand: 'Arena',
+  Hail: 'Granizo',
+  Snow: 'Nieve',
+  'Harsh Sunshine': 'Sol intenso',
+  'Heavy Rain': 'Diluvio',
+  'Strong Winds': 'Vientos',
+};
+const TERRAIN_LABEL: Record<string, string> = {
+  Electric: 'T. Eléctrico',
+  Grassy: 'T. Planta',
+  Psychic: 'T. Psíquico',
+  Misty: 'T. Niebla',
+};
+const PSEUDO_LABEL: Record<string, string> = {
+  trickroom: 'Espacio Raro',
+  gravity: 'Gravedad',
+  magicroom: 'Zona Mágica',
+  wonderroom: 'Zona Extraña',
+};
+const COND_LABEL: Record<string, string> = {
+  stealthrock: 'Roca',
+  spikes: 'Púas',
+  toxicspikes: 'P.Tóxicas',
+  stickyweb: 'Red',
+  reflect: 'Reflejo',
+  lightscreen: 'Pantalla',
+  auroraveil: 'Velo Aurora',
+  tailwind: 'V.Afín',
+  safeguard: 'Salvaguardia',
+  mist: 'Niebla',
+};
+
+function sideCond(side: Battle['p1']): string[] {
+  const out: string[] = [];
+  for (const [id, c] of Object.entries(side.sideConditions)) {
+    const label = COND_LABEL[id];
+    if (!label) continue;
+    const lvl = c.level ?? 1;
+    out.push(lvl > 1 ? `${label} x${lvl}` : label);
+  }
+  return out;
+}
+
 export function snapshot(
   battle: Battle,
   myId: string | undefined,
@@ -182,10 +229,16 @@ export function snapshot(
     disabled: Boolean(m.disabled),
   }));
 
+  const f = battle.field;
   return {
     turn: battle.turn,
-    me: { name: me.name || 'Tú', active: meMon },
-    foe: { name: foe.name || 'Rival', active: foeMon },
+    me: { name: me.name || 'Tú', active: meMon, conditions: sideCond(me) },
+    foe: { name: foe.name || 'Rival', active: foeMon, conditions: sideCond(foe) },
+    field: {
+      weather: f.weather ? (WEATHER_LABEL[f.weather] ?? f.weather) : undefined,
+      terrain: f.terrain ? (TERRAIN_LABEL[f.terrain] ?? f.terrain) : undefined,
+      rooms: Object.keys(f.pseudoWeather).map((id) => PSEUDO_LABEL[id] ?? id),
+    },
     moves,
     team,
     waiting: !request || Boolean(request.wait) || !request.active,
