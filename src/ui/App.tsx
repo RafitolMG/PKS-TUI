@@ -13,6 +13,8 @@ import {
 } from '../battle/battle';
 import { BattleBoard } from './BattleBoard';
 import { ChatLog } from './ChatLog';
+import { Home } from './Home';
+import { parseFormats, type FormatSection } from '../protocol/formats';
 
 const MAX_PER_ROOM = 500;
 const GLOBAL_ROOM = 'global';
@@ -63,6 +65,24 @@ function effectiveCursor(actions: Action[], cursor: number): number {
   return actions[c]?.disabled ? firstEnabled(actions) : c;
 }
 
+// Acciones de la sala global: buscar los formatos jugables sin equipo.
+function formatActions(sections: FormatSection[]): Action[] {
+  const acts: Action[] = [];
+  for (const s of sections) {
+    for (const f of s.formats) {
+      if (!f.quickSearch) continue;
+      acts.push({
+        kind: 'search',
+        name: f.name,
+        detail: '',
+        command: `/search ${f.id}`,
+        disabled: false,
+      });
+    }
+  }
+  return acts;
+}
+
 export function App({ connection }: { connection: ShowdownConnection }) {
   const { exit } = useApp();
   const [status, setStatus] = useState<ConnectionStatus>('idle');
@@ -75,6 +95,9 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   const [mode, setMode] = useState<'nav' | 'input'>('input');
   const [cursor, setCursor] = useState(0);
   const [battleViews, setBattleViews] = useState<Record<string, BattleView>>({});
+  const [formats, setFormats] = useState<FormatSection[]>([]);
+  const [username, setUsername] = useState('');
+  const [searching, setSearching] = useState<string[]>([]);
   const battles = useRef<Map<string, BattleEntry>>(new Map());
 
   const activeIndex = Math.min(active, rooms.order.length - 1);
@@ -82,12 +105,17 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   const battleView = battleViews[activeId];
   const inBattle = activeId.startsWith('battle-') && !!battleView;
   const actions =
-    inBattle && battleView && !battleView.waiting ? buildActions(battleView) : [];
+    inBattle && battleView && !battleView.waiting
+      ? buildActions(battleView)
+      : activeId === GLOBAL_ROOM
+        ? formatActions(formats)
+        : [];
   const curCursor = effectiveCursor(actions, cursor);
   const rootWidth = inBattle ? 84 : 54;
 
   useEffect(() => {
-    setMode(activeId.startsWith('battle-') ? 'nav' : 'input');
+    const navRoom = activeId === GLOBAL_ROOM || activeId.startsWith('battle-');
+    setMode(navRoom ? 'nav' : 'input');
     setCursor(0);
   }, [activeId]);
 
@@ -135,7 +163,9 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     if (key.downArrow) return setCursor((c) => nextEnabled(actions, c, 1));
     if (key.return) {
       const a = actions[curCursor];
-      if (a && !a.disabled) connection.send(a.command, activeId);
+      if (a && !a.disabled) {
+        connection.send(a.command, activeId === GLOBAL_ROOM ? '' : activeId);
+      }
       return;
     }
     if (key.tab) {
@@ -149,6 +179,19 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     const onLine = (line: string, room: string) => {
       const msg = parseLine(line);
       const id = routeOf(msg.type, room);
+
+      if (msg.type === 'formats') {
+        setFormats(parseFormats(msg.body));
+      } else if (msg.type === 'updateuser') {
+        setUsername(msg.body.split('|')[0]?.replace(/^[^a-zA-Z0-9]+/, '') ?? '');
+      } else if (msg.type === 'updatesearch') {
+        try {
+          const j = JSON.parse(msg.body) as { searching?: string[] };
+          setSearching(Array.isArray(j.searching) ? j.searching : []);
+        } catch {
+          // ignore
+        }
+      }
 
       setRooms((prev) => {
         const existing = prev.messages[id] ?? [];
@@ -241,6 +284,21 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             <ChatLog messages={messages} lines={16} />
           </Box>
         </Box>
+      ) : activeId === GLOBAL_ROOM ? (
+        <Box
+          flexDirection="column"
+          borderStyle="round"
+          borderColor="gray"
+          paddingX={1}
+          minHeight={12}
+        >
+          <Home
+            sections={formats}
+            cursor={curCursor}
+            username={username}
+            searching={searching}
+          />
+        </Box>
       ) : (
         <Box
           flexDirection="column"
@@ -267,7 +325,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
 
       <Text dimColor>
         {mode === 'nav'
-          ? '↑↓ elegir · Enter usar · Tab chat · ←→ sala · Ctrl+C salir'
+          ? '↑↓ elegir · Enter aceptar · Tab escribir · ←→ sala · Ctrl+C salir'
           : 'Enter enviar · Tab volver · ←→ sala · Ctrl+C salir'}
       </Text>
     </Box>

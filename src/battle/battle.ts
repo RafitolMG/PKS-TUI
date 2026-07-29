@@ -252,7 +252,7 @@ export function snapshot(
 }
 
 export interface Action {
-  kind: 'move' | 'switch';
+  kind: 'move' | 'switch' | 'search';
   name: string;
   detail: string;
   command: string;
