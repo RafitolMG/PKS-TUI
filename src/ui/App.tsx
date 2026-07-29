@@ -81,23 +81,77 @@ function effectiveCursor(actions: Action[], cursor: number): number {
   return actions[c]?.disabled ? firstEnabled(actions) : c;
 }
 
-// Acciones de la sala global: buscar (o cancelar) los formatos jugables.
-function formatActions(sections: FormatSection[], searching: string[]): Action[] {
-  const acts: Action[] = [];
+// Ítems navegables de la pantalla de inicio: retar, retos recibidos, la
+// sección de partida rápida (fija) y las categorías plegables.
+function buildHomeItems(
+  sections: FormatSection[],
+  searching: string[],
+  expanded: Set<string>,
+  challenges: Record<string, string>,
+): Action[] {
+  const items: Action[] = [];
+
+  items.push({
+    kind: 'challenge',
+    name: '＋ Retar a un usuario…',
+    detail: '',
+    command: 'challenge:',
+    disabled: false,
+  });
+
+  for (const [user, format] of Object.entries(challenges)) {
+    items.push({
+      kind: 'search',
+      name: `Aceptar reto de ${user}`,
+      detail: format,
+      command: `/accept ${user}`,
+      disabled: false,
+    });
+  }
+
+  const searchItem = (f: FormatSection['formats'][number]): Action => {
+    const active = searching.includes(f.id);
+    return {
+      kind: 'search',
+      name: f.name,
+      detail: active ? 'buscando…' : '',
+      command: active ? `/cancelsearch ${f.id}` : `/search ${f.id}`,
+      disabled: false,
+    };
+  };
+
+  const quick = sections.flatMap((s) => s.formats).filter((f) => f.quickSearch);
+  if (quick.length > 0) {
+    items.push({ kind: 'toggle', name: '★ Partida rápida', detail: '', command: '', disabled: true });
+    for (const f of quick) items.push(searchItem(f));
+  }
+
   for (const s of sections) {
-    for (const f of s.formats) {
-      if (!f.quickSearch) continue;
-      const active = searching.includes(f.id);
-      acts.push({
-        kind: 'search',
-        name: f.name,
-        detail: active ? 'buscando…' : '',
-        command: active ? `/cancelsearch ${f.id}` : `/search ${f.id}`,
-        disabled: false,
-      });
+    if (s.formats.length === 0) continue;
+    const open = expanded.has(s.name);
+    items.push({
+      kind: 'toggle',
+      name: `${open ? '▾' : '▸'} ${s.name}`,
+      detail: '',
+      command: `toggle:${s.name}`,
+      disabled: false,
+    });
+    if (open) {
+      for (const f of s.formats) {
+        if (f.quickSearch) items.push(searchItem(f));
+        else
+          items.push({
+            kind: 'search',
+            name: f.name,
+            detail: f.needsTeam ? 'equipo' : 'reto',
+            command: '',
+            disabled: true,
+          });
+      }
     }
   }
-  return acts;
+
+  return items;
 }
 
 // Tamaño del terminal en tiempo real: re-renderiza al redimensionar.
@@ -139,6 +193,8 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   const [formats, setFormats] = useState<FormatSection[]>([]);
   const [username, setUsername] = useState('');
   const [searching, setSearching] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [challenges, setChallenges] = useState<Record<string, string>>({});
   const [lastError, setLastError] = useState('');
   const battles = useRef<Map<string, BattleEntry>>(new Map());
   const usernameRef = useRef('');
@@ -150,7 +206,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     inBattle && battleView && !battleView.waiting && !ended
       ? buildActions(battleView)
       : activeId === GLOBAL_ROOM
-        ? formatActions(formats, searching)
+        ? buildHomeItems(formats, searching, expanded, challenges)
         : [];
   const curCursor = effectiveCursor(actions, cursor);
   const rootWidth = inBattle ? cols : Math.min(cols, 64);
@@ -272,11 +328,28 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     if (key.return) {
       const a = actions[curCursor];
       if (!a || a.disabled) return;
-      if (inBattle && a.kind !== 'search') {
+      if (a.kind === 'toggle') {
+        const name = a.command.slice('toggle:'.length);
+        setExpanded((prev) => {
+          const next = new Set(prev);
+          if (next.has(name)) next.delete(name);
+          else next.add(name);
+          return next;
+        });
+        return;
+      }
+      if (a.kind === 'challenge') {
+        setMode('input');
+        setBuffer('/challenge ');
+        return;
+      }
+      if (inBattle && (a.kind === 'move' || a.kind === 'switch')) {
         if (pending[activeId]) return; // ya elegiste este turno
         setPending((p) => ({ ...p, [activeId]: true }));
       }
-      connection.send(a.command, activeId === GLOBAL_ROOM ? '' : activeId);
+      if (a.command) {
+        connection.send(a.command, activeId === GLOBAL_ROOM ? '' : activeId);
+      }
       return;
     }
     if (key.tab) {
@@ -304,6 +377,15 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         try {
           const j = JSON.parse(msg.body) as { searching?: string[] };
           setSearching(Array.isArray(j.searching) ? j.searching : []);
+        } catch {
+          // ignore
+        }
+      } else if (msg.type === 'updatechallenges') {
+        try {
+          const j = JSON.parse(msg.body) as {
+            challengesFrom?: Record<string, string>;
+          };
+          setChallenges(j.challengesFrom ?? {});
         } catch {
           // ignore
         }
@@ -474,7 +556,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           minHeight={logLines}
         >
           <Home
-            sections={formats}
+            items={actions}
             cursor={curCursor}
             username={username}
             searching={searching}
