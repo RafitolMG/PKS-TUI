@@ -509,7 +509,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
 
       <Text dimColor>
         {mode === 'input'
-          ? 'Enter enviar · Tab volver · ←→ sala · Ctrl+C salir'
+          ? 'Enter enviar · Tab volver · ←→ sala · Ctrl+W cerrar · Ctrl+C salir'
           : inBattle
             ? '↑↓ elegir · Enter · Tab chat · Ctrl+T timer · Ctrl+W cerrar · ←→ sala'
             : '↑↓ elegir · Enter buscar · Tab escribir · ←→ sala · Ctrl+C salir'}
