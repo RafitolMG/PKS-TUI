@@ -14,7 +14,7 @@ import {
 import { BattleBoard } from './BattleBoard';
 import { ChatLog } from './ChatLog';
 import { Home } from './Home';
-import { parseFormats, type FormatSection } from '../protocol/formats';
+import { parseFormats, toID, type FormatSection } from '../protocol/formats';
 
 const MAX_PER_ROOM = 500;
 const GLOBAL_ROOM = 'global';
@@ -30,6 +30,11 @@ interface BattleEntry {
   myId?: string;
 }
 
+interface BattleResult {
+  outcome: 'win' | 'loss' | 'tie';
+  winner: string;
+}
+
 const STATUS_BADGE: Record<ConnectionStatus, { text: string; color: string }> = {
   idle: { text: '○ inactivo', color: 'gray' },
   connecting: { text: '◌ conectando…', color: 'yellow' },
@@ -37,6 +42,11 @@ const STATUS_BADGE: Record<ConnectionStatus, { text: string; color: string }> = 
   closed: { text: '○ cerrado', color: 'gray' },
   error: { text: '✕ error', color: 'red' },
 };
+
+// Salas donde se navega con flechas (global y batallas); el resto son de chat.
+function isNavRoom(id: string): boolean {
+  return id === GLOBAL_ROOM || id.startsWith('battle-');
+}
 
 function tabLabel(id: string): string {
   if (id.startsWith('battle-')) return '⚔ ' + (id.split('-')[1] ?? 'batalla');
@@ -65,17 +75,18 @@ function effectiveCursor(actions: Action[], cursor: number): number {
   return actions[c]?.disabled ? firstEnabled(actions) : c;
 }
 
-// Acciones de la sala global: buscar los formatos jugables sin equipo.
-function formatActions(sections: FormatSection[]): Action[] {
+// Acciones de la sala global: buscar (o cancelar) los formatos jugables.
+function formatActions(sections: FormatSection[], searching: string[]): Action[] {
   const acts: Action[] = [];
   for (const s of sections) {
     for (const f of s.formats) {
       if (!f.quickSearch) continue;
+      const active = searching.includes(f.id);
       acts.push({
         kind: 'search',
         name: f.name,
-        detail: '',
-        command: `/search ${f.id}`,
+        detail: active ? 'buscando…' : '',
+        command: active ? `/cancelsearch ${f.id}` : `/search ${f.id}`,
         disabled: false,
       });
     }
@@ -90,37 +101,81 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     order: [GLOBAL_ROOM],
     messages: { [GLOBAL_ROOM]: [] },
   });
-  const [active, setActive] = useState(0);
+  const [activeId, setActiveId] = useState<string>(GLOBAL_ROOM);
   const [buffer, setBuffer] = useState('');
   const [mode, setMode] = useState<'nav' | 'input'>('input');
   const [cursor, setCursor] = useState(0);
   const [battleViews, setBattleViews] = useState<Record<string, BattleView>>({});
+  const [battleResults, setBattleResults] = useState<Record<string, BattleResult>>({});
+  const [pending, setPending] = useState<Record<string, boolean>>({});
   const [formats, setFormats] = useState<FormatSection[]>([]);
   const [username, setUsername] = useState('');
   const [searching, setSearching] = useState<string[]>([]);
+  const [lastError, setLastError] = useState('');
   const battles = useRef<Map<string, BattleEntry>>(new Map());
+  const usernameRef = useRef('');
 
-  const activeIndex = Math.min(active, rooms.order.length - 1);
-  const activeId = rooms.order[activeIndex] ?? GLOBAL_ROOM;
   const battleView = battleViews[activeId];
+  const ended = battleResults[activeId];
   const inBattle = activeId.startsWith('battle-') && !!battleView;
   const actions =
-    inBattle && battleView && !battleView.waiting
+    inBattle && battleView && !battleView.waiting && !ended
       ? buildActions(battleView)
       : activeId === GLOBAL_ROOM
-        ? formatActions(formats)
+        ? formatActions(formats, searching)
         : [];
   const curCursor = effectiveCursor(actions, cursor);
   const rootWidth = inBattle ? 84 : 54;
 
   useEffect(() => {
-    const navRoom = activeId === GLOBAL_ROOM || activeId.startsWith('battle-');
-    setMode(navRoom ? 'nav' : 'input');
-    setCursor(0);
+    setMode(isNavRoom(activeId) ? 'nav' : 'input');
+    setBuffer('');
   }, [activeId]);
 
-  const switchRoom = (dir: number) =>
-    setActive((i) => Math.max(0, Math.min(rooms.order.length - 1, i + dir)));
+  // Reinicia el cursor al empezar un turno nuevo / cambio forzado / preview.
+  useEffect(() => {
+    setCursor(actions.length ? firstEnabled(actions) : 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId, battleView?.turn, battleView?.forceSwitch, battleView?.teamPreview]);
+
+  const switchRoom = (dir: number) => {
+    const i = rooms.order.indexOf(activeId);
+    const ni = Math.max(0, Math.min(rooms.order.length - 1, (i < 0 ? 0 : i) + dir));
+    setActiveId(rooms.order[ni] ?? GLOBAL_ROOM);
+  };
+
+  const removeRoom = (id: string) => {
+    if (id === GLOBAL_ROOM) return;
+    battles.current.delete(id);
+    setBattleViews((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setBattleResults((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setPending((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setRooms((prev) => ({
+      order: prev.order.filter((r) => r !== id),
+      messages: Object.fromEntries(
+        Object.entries(prev.messages).filter(([r]) => r !== id),
+      ),
+    }));
+    setActiveId((cur) => (cur === id ? GLOBAL_ROOM : cur));
+  };
+
+  const closeRoom = (id: string) => {
+    if (id === GLOBAL_ROOM) return;
+    connection.send('/leave', id);
+    removeRoom(id);
+  };
 
   const submit = (raw: string) => {
     const text = raw.trim();
@@ -134,23 +189,30 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       exit();
       return;
     }
-    if (key.leftArrow) return switchRoom(-1);
-    if (key.rightArrow) return switchRoom(1);
+    if (key.ctrl && ch === 'w') {
+      closeRoom(activeId);
+      return;
+    }
+    if (key.leftArrow || key.rightArrow) {
+      if (mode === 'input' && buffer.length > 0) return; // no perder el borrador
+      switchRoom(key.leftArrow ? -1 : 1);
+      return;
+    }
 
     if (mode === 'input') {
       if (key.return) {
         submit(buffer);
         setBuffer('');
-        if (activeId.startsWith('battle-')) setMode('nav');
+        if (isNavRoom(activeId)) setMode('nav');
         return;
       }
       if (key.tab) {
-        if (activeId.startsWith('battle-')) setMode('nav');
+        if (isNavRoom(activeId)) setMode('nav');
         return;
       }
       if (key.escape) {
         setBuffer('');
-        if (activeId.startsWith('battle-')) setMode('nav');
+        if (isNavRoom(activeId)) setMode('nav');
         return;
       }
       if (key.backspace || key.delete) return setBuffer((b) => b.slice(0, -1));
@@ -163,9 +225,12 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     if (key.downArrow) return setCursor((c) => nextEnabled(actions, c, 1));
     if (key.return) {
       const a = actions[curCursor];
-      if (a && !a.disabled) {
-        connection.send(a.command, activeId === GLOBAL_ROOM ? '' : activeId);
+      if (!a || a.disabled) return;
+      if (inBattle && a.kind !== 'search') {
+        if (pending[activeId]) return; // ya elegiste este turno
+        setPending((p) => ({ ...p, [activeId]: true }));
       }
+      connection.send(a.command, activeId === GLOBAL_ROOM ? '' : activeId);
       return;
     }
     if (key.tab) {
@@ -175,7 +240,10 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   });
 
   useEffect(() => {
-    const onStatus = (s: ConnectionStatus) => setStatus(s);
+    const onStatus = (s: ConnectionStatus) => {
+      setStatus(s);
+      if (s === 'connected') setLastError('');
+    };
     const onLine = (line: string, room: string) => {
       const msg = parseLine(line);
       const id = routeOf(msg.type, room);
@@ -183,7 +251,9 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       if (msg.type === 'formats') {
         setFormats(parseFormats(msg.body));
       } else if (msg.type === 'updateuser') {
-        setUsername(msg.body.split('|')[0]?.replace(/^[^a-zA-Z0-9]+/, '') ?? '');
+        const name = msg.body.split('|')[0]?.replace(/^[^a-zA-Z0-9]+/, '') ?? '';
+        usernameRef.current = name;
+        setUsername(name);
       } else if (msg.type === 'updatesearch') {
         try {
           const j = JSON.parse(msg.body) as { searching?: string[] };
@@ -191,6 +261,12 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         } catch {
           // ignore
         }
+      }
+
+      // salas cerradas por el servidor: liberar recursos
+      if (msg.type === 'deinit' || msg.type === 'noinit') {
+        removeRoom(id);
+        return;
       }
 
       setRooms((prev) => {
@@ -209,11 +285,28 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         if (!entry) {
           entry = { battle: createBattle() };
           battles.current.set(id, entry);
+          setActiveId(id); // autofoco a la batalla recién iniciada
         }
         if (msg.type === 'request') {
           entry.request = parseRequest(msg.body);
           entry.myId = entry.request?.side?.id ?? entry.myId;
+          setPending((p) => ({ ...p, [id]: false }));
         } else {
+          if (line.startsWith('|player|')) {
+            const parts = line.split('|');
+            if (parts[3] && toID(parts[3]) === toID(usernameRef.current)) {
+              entry.myId = parts[2];
+            }
+          }
+          if (msg.type === 'win') {
+            const won = toID(msg.body) === toID(usernameRef.current);
+            setBattleResults((r) => ({
+              ...r,
+              [id]: { outcome: won ? 'win' : 'loss', winner: msg.body },
+            }));
+          } else if (msg.type === 'tie') {
+            setBattleResults((r) => ({ ...r, [id]: { outcome: 'tie', winner: '' } }));
+          }
           try {
             entry.battle.add(line);
           } catch {
@@ -224,7 +317,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         setBattleViews((prev) => ({ ...prev, [id]: view }));
       }
     };
-    const onError = (err: Error) => onLine(`|error|${err.message}`, '');
+    const onError = (err: Error) => setLastError(err.message);
 
     connection.on('status', onStatus);
     connection.on('line', onLine);
@@ -252,13 +345,17 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       </Box>
 
       <Box flexWrap="wrap">
-        {rooms.order.map((id, i) => (
-          <Text key={id} color={i === activeIndex ? 'cyan' : 'gray'} bold={i === activeIndex}>
-            {i === activeIndex ? '▸' : ' '}
+        {rooms.order.map((id) => (
+          <Text key={id} color={id === activeId ? 'cyan' : 'gray'} bold={id === activeId}>
+            {id === activeId ? '▸' : ' '}
             {tabLabel(id)}{' '}
           </Text>
         ))}
       </Box>
+
+      {status !== 'connected' && lastError ? (
+        <Text color="red">⚠ {lastError}</Text>
+      ) : null}
 
       {inBattle && battleView ? (
         <Box>
@@ -325,7 +422,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
 
       <Text dimColor>
         {mode === 'nav'
-          ? '↑↓ elegir · Enter aceptar · Tab escribir · ←→ sala · Ctrl+C salir'
+          ? '↑↓ elegir · Enter aceptar · Tab escribir · ←→ sala · Ctrl+W cerrar · Ctrl+C salir'
           : 'Enter enviar · Tab volver · ←→ sala · Ctrl+C salir'}
       </Text>
     </Box>
