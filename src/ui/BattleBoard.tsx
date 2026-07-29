@@ -3,6 +3,11 @@ import type { Action, BattleView, MonView } from '../battle/battle';
 
 const BAR = 14;
 
+export interface BattleResult {
+  outcome: 'win' | 'loss' | 'tie';
+  winner: string;
+}
+
 function hpColor(ratio: number): string {
   if (ratio > 0.5) return 'green';
   if (ratio > 0.2) return 'yellow';
@@ -25,7 +30,7 @@ function FieldLine({ field }: { field: BattleView['field'] }) {
   return (
     <Box>
       {parts.map((p, i) => (
-        <Text key={i}>
+        <Text key={p.t}>
           {i > 0 ? <Text dimColor> · </Text> : null}
           <Text color={p.c}>{p.t}</Text>
         </Text>
@@ -46,7 +51,13 @@ function Mon({ mon }: { mon?: MonView }) {
     return <Text dimColor>—</Text>;
   }
   const ratio = mon.maxhp > 0 ? Math.max(0, Math.min(1, mon.hp / mon.maxhp)) : 0;
-  const filled = Math.round(ratio * BAR);
+  // 0 HP -> barra vacía; cualquier HP>0 -> mínimo 1 bloque; lleno solo al 100%.
+  const filled =
+    mon.hp <= 0
+      ? 0
+      : mon.hp >= mon.maxhp
+        ? BAR
+        : Math.min(BAR - 1, Math.max(1, Math.round(ratio * BAR)));
   return (
     <Box flexDirection="column">
       <Text>
@@ -60,6 +71,7 @@ function Mon({ mon }: { mon?: MonView }) {
           </Text>
         ) : null}
         {mon.status ? <Text color="magenta"> [{mon.status}]</Text> : null}
+        {mon.tera ? <Text color="magentaBright"> Tera {mon.tera}</Text> : null}
         {mon.boosts ? <Text color="yellow"> {mon.boosts}</Text> : null}
       </Text>
       {mon.fainted ? (
@@ -78,7 +90,27 @@ function Mon({ mon }: { mon?: MonView }) {
   );
 }
 
-export function BattleBoard({
+function ResultBanner({ result }: { result: BattleResult }) {
+  const label =
+    result.outcome === 'win'
+      ? '★ GANASTE'
+      : result.outcome === 'loss'
+        ? '✕ PERDISTE'
+        : '= EMPATE';
+  const color =
+    result.outcome === 'win' ? 'green' : result.outcome === 'loss' ? 'red' : 'yellow';
+  return (
+    <Box flexDirection="column">
+      <Text bold color={color}>
+        {label}
+      </Text>
+      {result.winner ? <Text dimColor>Ganó {result.winner}</Text> : null}
+      <Text dimColor>Ctrl+W para cerrar</Text>
+    </Box>
+  );
+}
+
+function Menu({
   view,
   actions,
   cursor,
@@ -87,7 +119,43 @@ export function BattleBoard({
   actions: Action[];
   cursor: number;
 }) {
+  if (view.waiting) return <Text dimColor>Esperando al rival…</Text>;
+  if (actions.length === 0) return <Text dimColor>—</Text>;
   const firstSwitch = actions.findIndex((a) => a.kind === 'switch');
+  return (
+    <Box flexDirection="column">
+      {view.teamPreview ? <Text color="yellow">Vista previa de equipo</Text> : null}
+      {view.forceSwitch ? <Text color="yellow">¡Debes cambiar!</Text> : null}
+      {!view.singles ? <Text dimColor>(dobles: soporte limitado)</Text> : null}
+      {actions.map((a, i) => (
+        <Box key={a.command} flexDirection="column">
+          {i === firstSwitch && firstSwitch > 0 ? (
+            <Text dimColor>── cambiar ──</Text>
+          ) : null}
+          <Text color={i === cursor ? 'cyan' : undefined} dimColor={a.disabled}>
+            {i === cursor ? '▶ ' : '  '}
+            {a.name} <Text dimColor>{a.detail}</Text>
+          </Text>
+        </Box>
+      ))}
+      {!view.canSwitch && !view.forceSwitch && !view.teamPreview ? (
+        <Text dimColor>(no puedes cambiar)</Text>
+      ) : null}
+    </Box>
+  );
+}
+
+export function BattleBoard({
+  view,
+  actions,
+  cursor,
+  result,
+}: {
+  view: BattleView;
+  actions: Action[];
+  cursor: number;
+  result?: BattleResult;
+}) {
   return (
     <Box flexDirection="column">
       <FieldLine field={view.field} />
@@ -106,25 +174,10 @@ export function BattleBoard({
       <Conditions list={view.me.conditions} />
 
       <Box marginTop={1} flexDirection="column">
-        {view.waiting ? (
-          <Text dimColor>Esperando al rival…</Text>
-        ) : actions.length === 0 ? (
-          <Text dimColor>—</Text>
+        {result ? (
+          <ResultBanner result={result} />
         ) : (
-          <Box flexDirection="column">
-            {view.forceSwitch ? <Text color="yellow">¡Debes cambiar!</Text> : null}
-            {actions.map((a, i) => (
-              <Box key={i} flexDirection="column">
-                {i === firstSwitch && firstSwitch > 0 ? (
-                  <Text dimColor>── cambiar ──</Text>
-                ) : null}
-                <Text color={i === cursor ? 'cyan' : undefined} dimColor={a.disabled}>
-                  {i === cursor ? '▶ ' : '  '}
-                  {a.name} <Text dimColor>{a.detail}</Text>
-                </Text>
-              </Box>
-            ))}
-          </Box>
+          <Menu view={view} actions={actions} cursor={cursor} />
         )}
       </Box>
     </Box>

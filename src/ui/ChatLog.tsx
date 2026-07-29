@@ -26,20 +26,20 @@ function fmt(m: ParsedMessage): { text: string; dim: boolean } {
 }
 
 export function ChatLog({ messages, lines }: { messages: ParsedMessage[]; lines: number }) {
-  const recent = messages.slice(-lines);
+  const recent = messages
+    .map(fmt)
+    .filter((f) => f.text.trim() !== '')
+    .slice(-lines);
   if (recent.length === 0) {
     return <Text dimColor>Sin mensajes…</Text>;
   }
   return (
     <Box flexDirection="column">
-      {recent.map((m, i) => {
-        const f = fmt(m);
-        return (
-          <Text key={i} wrap="truncate-end" dimColor={f.dim}>
-            {f.text}
-          </Text>
-        );
-      })}
+      {recent.map((f, i) => (
+        <Text key={i} wrap="truncate-end" dimColor={f.dim}>
+          {f.text}
+        </Text>
+      ))}
     </Box>
   );
 }

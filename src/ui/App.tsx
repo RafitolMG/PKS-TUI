@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, Text, useApp, useInput } from 'ink';
+import { Box, Text, useApp, useInput, useStdout } from 'ink';
 import type { Battle } from '@pkmn/client';
 import type { ConnectionStatus, ShowdownConnection } from '../net/connection';
 import { parseLine, routeOf, type ParsedMessage } from '../protocol/message';
@@ -96,6 +96,7 @@ function formatActions(sections: FormatSection[], searching: string[]): Action[]
 
 export function App({ connection }: { connection: ShowdownConnection }) {
   const { exit } = useApp();
+  const { stdout } = useStdout();
   const [status, setStatus] = useState<ConnectionStatus>('idle');
   const [rooms, setRooms] = useState<Rooms>({
     order: [GLOBAL_ROOM],
@@ -125,7 +126,9 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         ? formatActions(formats, searching)
         : [];
   const curCursor = effectiveCursor(actions, cursor);
-  const rootWidth = inBattle ? 84 : 54;
+  const cols = stdout?.columns || 80;
+  const rootWidth = Math.min(inBattle ? 84 : 54, cols);
+  const boardWidth = Math.min(40, Math.max(24, rootWidth - 16));
 
   useEffect(() => {
     setMode(isNavRoom(activeId) ? 'nav' : 'input');
@@ -364,9 +367,15 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             borderStyle="round"
             borderColor="gray"
             paddingX={1}
-            width={40}
+            width={boardWidth}
+            minHeight={20}
           >
-            <BattleBoard view={battleView} actions={actions} cursor={curCursor} />
+            <BattleBoard
+              view={battleView}
+              actions={actions}
+              cursor={curCursor}
+              result={ended}
+            />
           </Box>
           <Box
             flexDirection="column"
@@ -374,6 +383,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             borderColor="gray"
             paddingX={1}
             flexGrow={1}
+            minHeight={20}
           >
             <Text bold dimColor>
               CHAT / LOG
@@ -410,11 +420,13 @@ export function App({ connection }: { connection: ShowdownConnection }) {
 
       <Box>
         {mode === 'input' ? (
-          <Text>
+          <>
             <Text color="cyan">❯ </Text>
-            {buffer}
+            <Box flexGrow={1}>
+              <Text wrap="truncate-start">{buffer}</Text>
+            </Box>
             <Text color="cyan">▏</Text>
-          </Text>
+          </>
         ) : (
           <Text dimColor>❯ (Tab para escribir)</Text>
         )}
