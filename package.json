@@ -11,6 +11,7 @@
   "scripts": {
     "dev": "tsx src/index.tsx",
     "watch": "tsx watch src/index.tsx",
+    "spar": "tsx scripts/spar.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
