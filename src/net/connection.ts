@@ -14,26 +14,41 @@ export interface ConnectionOptions {
   autojoin: string[];
 }
 
+const MAX_BACKOFF = 30_000;
+
 export class ShowdownConnection extends EventEmitter {
   private ws?: WebSocket;
   private joined = false;
+  private closing = false;
+  private attempts = 0;
+  private reconnectTimer?: ReturnType<typeof setTimeout>;
+  private name: string;
 
   constructor(private readonly opts: ConnectionOptions) {
     super();
+    this.name = opts.username;
   }
 
   connect(): void {
     if (this.ws) return;
+    this.closing = false;
     this.emit('status', 'connecting');
 
     const ws = new WebSocket(this.opts.url);
     this.ws = ws;
 
-    ws.on('open', () => this.emit('status', 'connected'));
+    ws.on('open', () => {
+      this.attempts = 0;
+      this.joined = false; // rehacer login/autojoin tras (re)conectar
+      this.name = this.opts.username;
+      this.emit('status', 'connected');
+    });
     ws.on('message', (data) => this.handleFrame(data.toString()));
     ws.on('close', () => {
+      if (this.ws !== ws) return;
       this.ws = undefined;
       this.emit('status', 'closed');
+      if (!this.closing) this.scheduleReconnect();
     });
     ws.on('error', (err: Error) => {
       this.emit('error', err);
@@ -41,13 +56,26 @@ export class ShowdownConnection extends EventEmitter {
     });
   }
 
+  private scheduleReconnect(): void {
+    const delay = Math.min(MAX_BACKOFF, 1000 * 2 ** this.attempts);
+    this.attempts++;
+    this.reconnectTimer = setTimeout(() => this.connect(), delay);
+  }
+
   send(message: string, room = ''): void {
-    this.ws?.send(`${room}|${message}`);
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(`${room}|${message}`);
+    }
   }
 
   close(): void {
-    this.ws?.close();
-    this.ws = undefined;
+    this.closing = true;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    if (this.ws) {
+      this.ws.removeAllListeners();
+      this.ws.close();
+      this.ws = undefined;
+    }
   }
 
   // Si el frame empieza por '>', su primera línea es el id de la sala.
@@ -71,7 +99,14 @@ export class ShowdownConnection extends EventEmitter {
   private handleLine(line: string): void {
     // login de invitado en servidores --no-security (assertion vacío)
     if (line.startsWith('|challstr|')) {
-      this.send(`/trn ${this.opts.username},0,`);
+      this.send(`/trn ${this.name},0,`);
+      return;
+    }
+
+    // si el nombre está pillado, reintentamos con un sufijo distinto
+    if (line.startsWith('|nametaken|')) {
+      this.name = `${this.opts.username}${Math.floor(Math.random() * 1000)}`;
+      this.send(`/trn ${this.name},0,`);
       return;
     }
 
