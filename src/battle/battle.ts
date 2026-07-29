@@ -109,6 +109,8 @@ function statValue(base: number, iv: number, ev: number, level: number, nature: 
   );
 }
 
+// Rango de velocidad real posible del rival: del mínimo (0 IV/EV, naturaleza -)
+// al máximo (31 IV, 252 EV, naturaleza +).
 function speedRange(
   name: string,
   level: number,
@@ -241,7 +243,10 @@ export function snapshot(
     },
     moves,
     team,
-    waiting: !request || Boolean(request.wait) || !request.active,
+    waiting:
+      !request ||
+      Boolean(request.wait) ||
+      (!request.active && !request.forceSwitch),
     forceSwitch: Boolean(request?.forceSwitch),
   };
 }

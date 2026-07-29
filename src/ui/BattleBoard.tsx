@@ -111,15 +111,20 @@ export function BattleBoard({
         ) : actions.length === 0 ? (
           <Text dimColor>—</Text>
         ) : (
-          actions.map((a, i) => (
-            <Box key={i} flexDirection="column">
-              {i === firstSwitch ? <Text dimColor>── cambiar ──</Text> : null}
-              <Text color={i === cursor ? 'cyan' : undefined} dimColor={a.disabled}>
-                {i === cursor ? '▶ ' : '  '}
-                {a.name} <Text dimColor>{a.detail}</Text>
-              </Text>
-            </Box>
-          ))
+          <Box flexDirection="column">
+            {view.forceSwitch ? <Text color="yellow">¡Debes cambiar!</Text> : null}
+            {actions.map((a, i) => (
+              <Box key={i} flexDirection="column">
+                {i === firstSwitch && firstSwitch > 0 ? (
+                  <Text dimColor>── cambiar ──</Text>
+                ) : null}
+                <Text color={i === cursor ? 'cyan' : undefined} dimColor={a.disabled}>
+                  {i === cursor ? '▶ ' : '  '}
+                  {a.name} <Text dimColor>{a.detail}</Text>
+                </Text>
+              </Box>
+            ))}
+          </Box>
         )}
       </Box>
     </Box>

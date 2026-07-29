@@ -51,6 +51,18 @@ function nextEnabled(actions: Action[], from: number, dir: number): number {
   return from;
 }
 
+function firstEnabled(actions: Action[]): number {
+  const i = actions.findIndex((a) => !a.disabled);
+  return i < 0 ? 0 : i;
+}
+
+// El cursor efectivo nunca se queda sobre una acción deshabilitada.
+function effectiveCursor(actions: Action[], cursor: number): number {
+  if (actions.length === 0) return 0;
+  const c = Math.min(cursor, actions.length - 1);
+  return actions[c]?.disabled ? firstEnabled(actions) : c;
+}
+
 export function App({ connection }: { connection: ShowdownConnection }) {
   const { exit } = useApp();
   const [status, setStatus] = useState<ConnectionStatus>('idle');
@@ -71,7 +83,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   const inBattle = activeId.startsWith('battle-') && !!battleView;
   const actions =
     inBattle && battleView && !battleView.waiting ? buildActions(battleView) : [];
-  const curCursor = actions.length ? Math.min(cursor, actions.length - 1) : 0;
+  const curCursor = effectiveCursor(actions, cursor);
   const rootWidth = inBattle ? 84 : 54;
 
   useEffect(() => {
@@ -104,13 +116,17 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         if (activeId.startsWith('battle-')) setMode('nav');
         return;
       }
+      if (key.tab) {
+        if (activeId.startsWith('battle-')) setMode('nav');
+        return;
+      }
       if (key.escape) {
         setBuffer('');
         if (activeId.startsWith('battle-')) setMode('nav');
         return;
       }
       if (key.backspace || key.delete) return setBuffer((b) => b.slice(0, -1));
-      if (key.upArrow || key.downArrow || key.tab || key.ctrl || key.meta) return;
+      if (key.upArrow || key.downArrow || key.ctrl || key.meta) return;
       if (ch) setBuffer((b) => b + ch);
       return;
     }
@@ -122,10 +138,9 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       if (a && !a.disabled) connection.send(a.command, activeId);
       return;
     }
-    if (key.escape || key.tab || key.ctrl || key.meta) return;
-    if (ch) {
+    if (key.tab) {
       setMode('input');
-      setBuffer(ch);
+      setBuffer('');
     }
   });
 
@@ -246,14 +261,14 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             <Text color="cyan">▏</Text>
           </Text>
         ) : (
-          <Text dimColor>❯ (pulsa una tecla para escribir)</Text>
+          <Text dimColor>❯ (Tab para escribir)</Text>
         )}
       </Box>
 
       <Text dimColor>
         {mode === 'nav'
-          ? '↑↓ elegir · Enter usar · ←→ sala · Ctrl+C salir'
-          : 'Enter enviar · ←→ sala · Esc cancelar · Ctrl+C salir'}
+          ? '↑↓ elegir · Enter usar · Tab chat · ←→ sala · Ctrl+C salir'
+          : 'Enter enviar · Tab volver · ←→ sala · Ctrl+C salir'}
       </Text>
     </Box>
   );
