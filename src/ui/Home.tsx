@@ -1,8 +1,6 @@
 import { Box, Text } from 'ink';
 import type { FormatSection } from '../protocol/formats';
 
-const WINDOW = 14;
-
 type Item =
   | { kind: 'section'; name: string }
   | { kind: 'format'; name: string; tag?: string; selIndex?: number };
@@ -39,12 +37,15 @@ export function Home({
   cursor,
   username,
   searching,
+  rows,
 }: {
   sections: FormatSection[];
   cursor: number;
   username: string;
   searching: string[];
+  rows?: number;
 }) {
+  const WINDOW = Math.max(6, (rows ?? 14) - 4);
   const { items, selectablePos } = buildItems(sections);
   const selRender = selectablePos[cursor] ?? 0;
   let start = Math.max(0, selRender - Math.floor(WINDOW / 2));

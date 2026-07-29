@@ -100,9 +100,28 @@ function formatActions(sections: FormatSection[], searching: string[]): Action[]
   return acts;
 }
 
+// Tamaño del terminal en tiempo real: re-renderiza al redimensionar.
+function useTerminalSize(): { columns: number; rows: number } {
+  const { stdout } = useStdout();
+  const [size, setSize] = useState({
+    columns: stdout?.columns || 80,
+    rows: stdout?.rows || 24,
+  });
+  useEffect(() => {
+    if (!stdout) return;
+    const onResize = () =>
+      setSize({ columns: stdout.columns || 80, rows: stdout.rows || 24 });
+    stdout.on('resize', onResize);
+    return () => {
+      stdout.off('resize', onResize);
+    };
+  }, [stdout]);
+  return size;
+}
+
 export function App({ connection }: { connection: ShowdownConnection }) {
   const { exit } = useApp();
-  const { stdout } = useStdout();
+  const { columns: cols, rows } = useTerminalSize();
   const [status, setStatus] = useState<ConnectionStatus>('idle');
   const [rooms, setRooms] = useState<Rooms>({
     order: [GLOBAL_ROOM],
@@ -134,9 +153,9 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         ? formatActions(formats, searching)
         : [];
   const curCursor = effectiveCursor(actions, cursor);
-  const cols = stdout?.columns || 80;
-  const rootWidth = Math.min(inBattle ? 84 : 54, cols);
-  const boardWidth = Math.min(40, Math.max(24, rootWidth - 16));
+  const rootWidth = inBattle ? cols : Math.min(cols, 64);
+  const boardWidth = Math.max(28, Math.min(46, Math.floor(cols * 0.42)));
+  const logLines = Math.max(8, rows - 10);
 
   useEffect(() => {
     setMode(isNavRoom(activeId) ? 'nav' : 'input');
@@ -418,7 +437,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             borderColor="gray"
             paddingX={1}
             width={boardWidth}
-            minHeight={20}
+            minHeight={logLines}
           >
             <BattleBoard
               view={battleView}
@@ -434,12 +453,12 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             borderColor="gray"
             paddingX={1}
             flexGrow={1}
-            minHeight={20}
+            minHeight={logLines}
           >
             <Text bold dimColor>
               REGISTRO
             </Text>
-            {(battleLogs[activeId] ?? []).slice(-16).map((l, i) => (
+            {(battleLogs[activeId] ?? []).slice(-logLines).map((l, i) => (
               <Text key={i} wrap="truncate-end">
                 {l}
               </Text>
@@ -452,13 +471,14 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           borderStyle="round"
           borderColor="gray"
           paddingX={1}
-          minHeight={12}
+          minHeight={logLines}
         >
           <Home
             sections={formats}
             cursor={curCursor}
             username={username}
             searching={searching}
+            rows={logLines}
           />
         </Box>
       ) : (
@@ -467,9 +487,9 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           borderStyle="round"
           borderColor="gray"
           paddingX={1}
-          minHeight={12}
+          minHeight={logLines}
         >
-          <ChatLog messages={messages} lines={14} />
+          <ChatLog messages={messages} lines={logLines} />
         </Box>
       )}
 
