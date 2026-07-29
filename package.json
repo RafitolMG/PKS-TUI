@@ -1,0 +1,32 @@
+{
+  "name": "pks-tui",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TUI para Pokémon Showdown",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "tsx src/index.tsx",
+    "watch": "tsx watch src/index.tsx",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@inkjs/ui": "^2.0.0",
+    "@pkmn/client": "^0.7.3",
+    "@pkmn/data": "^0.10.11",
+    "@pkmn/login": "^0.2.0",
+    "@pkmn/protocol": "^0.7.3",
+    "ink": "^7.1.1",
+    "react": "^19.2.8",
+    "ws": "^8.21.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.2",
+    "@types/react": "^19.2.17",
+    "@types/ws": "^8.18.1",
+    "tsx": "^4.23.1",
+    "typescript": "^7.0.2"
+  }
+}
