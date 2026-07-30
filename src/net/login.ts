@@ -11,6 +11,16 @@ function toHeaders(action: Action): Record<string, string> {
   return headers;
 }
 
+// @pkmn/login construye el comando completo "|/trn nombre,0,ASSERTION" en su
+// onResponse. Nosotros mandamos el /trn por nuestra cuenta, así que extraemos
+// solo la ASSERTION (reenvolverla en otro /trn genera un comando inválido y el
+// servidor te deja como invitado).
+function assertionFromTrn(trn: string | undefined): string | undefined {
+  if (!trn) return undefined;
+  const m = /^\|\/trn [^,]*,0,(.+)$/.exec(trn);
+  return m?.[1];
+}
+
 function extractSid(res: Response): string | undefined {
   const cookies: string[] =
     typeof (res.headers as { getSetCookie?: () => string[] }).getSetCookie === 'function'
@@ -36,7 +46,7 @@ export async function passwordLogin(
     headers: toHeaders(action),
     body: action.data,
   });
-  const assertion = action.onResponse(await res.text());
+  const assertion = assertionFromTrn(action.onResponse(await res.text()));
   return { assertion, sid: extractSid(res) };
 }
 
@@ -54,5 +64,6 @@ export async function sessionUpkeep(
     headers,
     body: action.data,
   });
-  return action.onResponse(await res.text());
+  // onResponse devuelve undefined si la sesión ya no es válida.
+  return assertionFromTrn(action.onResponse(await res.text()));
 }

@@ -29,6 +29,9 @@ export class ShowdownConnection extends EventEmitter {
   private name: string;
   private challstr = '';
   private session?: Session;
+  // Tras un logout explícito no reautenticamos aunque haya contraseña en la
+  // config, para que cerrar sesión sea definitivo aun si reconectamos.
+  private loggedOut = false;
 
   constructor(private readonly opts: ConnectionOptions) {
     super();
@@ -108,7 +111,7 @@ export class ShowdownConnection extends EventEmitter {
   private authenticate(): void {
     if (this.session) {
       void this.upkeep(this.session);
-    } else if (this.opts.password) {
+    } else if (this.opts.password && !this.loggedOut) {
       void this.passwordLogin(this.opts.username, this.opts.password);
     } else {
       this.send(`/trn ${this.name},0,`);
@@ -162,12 +165,15 @@ export class ShowdownConnection extends EventEmitter {
       this.emit('error', new Error('Aún no listo para iniciar sesión'));
       return;
     }
+    this.loggedOut = false;
     void this.passwordLogin(username, password);
   }
 
   /** Cierra la sesión y vuelve a invitado. */
   logout(): void {
+    this.loggedOut = true;
     this.session = undefined;
+    this.name = this.opts.username;
     this.send('/logout');
     this.emit('loggedout');
   }
