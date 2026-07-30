@@ -10,15 +10,20 @@
   },
   "scripts": {
     "dev": "tsx src/index.tsx",
+    "dev:local": "PKS_SERVER_URL=ws://localhost:8000/showdown/websocket tsx src/index.tsx",
     "watch": "tsx watch src/index.tsx",
+    "spar": "tsx scripts/spar.ts",
+    "login-test": "tsx scripts/login-test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@inkjs/ui": "^2.0.0",
     "@pkmn/client": "^0.7.3",
     "@pkmn/data": "^0.10.11",
+    "@pkmn/dex": "^0.10.11",
     "@pkmn/login": "^0.2.0",
     "@pkmn/protocol": "^0.7.3",
+    "@pkmn/view": "^0.7.3",
     "ink": "^7.1.1",
     "react": "^19.2.8",
     "ws": "^8.21.1"

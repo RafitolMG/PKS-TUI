@@ -1,20 +1,47 @@
-import { useEffect, useState } from 'react';
-import { Box, Text, useApp, useInput } from 'ink';
+import { useEffect, useRef, useState } from 'react';
+import { Box, Text, useApp, useInput, useStdout } from 'ink';
+import type { Battle } from '@pkmn/client';
 import type { ConnectionStatus, ShowdownConnection } from '../net/connection';
+import { clearSession, loadSession, saveSession, type Session } from '../net/session';
+import { parseLine, routeOf, type ParsedMessage } from '../protocol/message';
 import {
-  colorFor,
-  parseLine,
-  routeOf,
-  type ParsedMessage,
-} from '../protocol/message';
+  buildActions,
+  createBattle,
+  createFormatter,
+  formatLogLine,
+  parseRequest,
+  setPerspective,
+  snapshot,
+  stripHtml,
+  type Action,
+  type BattleView,
+} from '../battle/battle';
+import type { LogFormatter } from '@pkmn/view';
+import { BattleBoard } from './BattleBoard';
+import { ChatLog } from './ChatLog';
+import { Home } from './Home';
+import { HelpPanel, Panel } from './theme';
+import { parseFormats, toID, type FormatSection } from '../protocol/formats';
 
 const MAX_PER_ROOM = 500;
-const VISIBLE = 20;
-const GLOBAL_ROOM = 'global'; // sala de mensajes de sistema
+const GLOBAL_ROOM = 'global';
 
 interface Rooms {
   order: string[];
   messages: Record<string, ParsedMessage[]>;
+}
+
+interface BattleEntry {
+  battle: Battle;
+  formatter: LogFormatter;
+  log: string[];
+  request?: ReturnType<typeof parseRequest>;
+  myId?: string;
+}
+
+interface BattleResult {
+  outcome: 'win' | 'loss' | 'tie';
+  winner: string;
 }
 
 const STATUS_BADGE: Record<ConnectionStatus, { text: string; color: string }> = {
@@ -25,36 +52,494 @@ const STATUS_BADGE: Record<ConnectionStatus, { text: string; color: string }> = 
   error: { text: '✕ error', color: 'red' },
 };
 
-function roomLabel(id: string): string {
+// Salas donde se navega con flechas (global y batallas); el resto son de chat.
+function isNavRoom(id: string): boolean {
+  return id === GLOBAL_ROOM || id.startsWith('battle-');
+}
+
+function tabLabel(id: string): string {
+  if (id.startsWith('battle-')) return '⚔ ' + (id.split('-')[1] ?? 'batalla');
   return id;
+}
+
+function nextEnabled(actions: Action[], from: number, dir: number): number {
+  if (actions.length === 0) return 0;
+  let i = from;
+  for (let n = 0; n < actions.length; n++) {
+    i = (i + dir + actions.length) % actions.length;
+    if (!actions[i]?.disabled) return i;
+  }
+  return from;
+}
+
+function firstEnabled(actions: Action[]): number {
+  const i = actions.findIndex((a) => !a.disabled);
+  return i < 0 ? 0 : i;
+}
+
+// El cursor efectivo nunca se queda sobre una acción deshabilitada.
+function effectiveCursor(actions: Action[], cursor: number): number {
+  if (actions.length === 0) return 0;
+  const c = Math.min(cursor, actions.length - 1);
+  return actions[c]?.disabled ? firstEnabled(actions) : c;
+}
+
+// Ítems navegables de la pantalla de inicio: retar, retos recibidos, la
+// sección de partida rápida (fija) y las categorías plegables.
+function buildHomeItems(
+  sections: FormatSection[],
+  searching: string[],
+  expanded: Set<string>,
+  challenges: Record<string, string>,
+  challengeTo: string | null,
+  account: string | null,
+): Action[] {
+  const items: Action[] = [];
+
+  const searchItem = (
+    f: FormatSection['formats'][number],
+    label: string,
+  ): Action => {
+    if (challengeTo) {
+      return {
+        kind: 'search',
+        name: label,
+        detail: 'retar',
+        command: `/challenge ${challengeTo}, ${f.id}`,
+        disabled: false,
+      };
+    }
+    const active = searching.includes(f.id);
+    return {
+      kind: 'search',
+      name: label,
+      detail: active ? 'buscando…' : '',
+      command: active ? `/cancelsearch ${f.id}` : `/search ${f.id}`,
+      disabled: false,
+    };
+  };
+
+  if (!challengeTo) {
+    items.push(
+      account
+        ? {
+            kind: 'logout',
+            name: `Cerrar sesión (${account})`,
+            detail: '',
+            command: 'logout:',
+            disabled: false,
+          }
+        : {
+            kind: 'login',
+            name: 'Iniciar sesión',
+            detail: '',
+            command: 'login:',
+            disabled: false,
+          },
+    );
+    items.push({
+      kind: 'challenge',
+      name: '＋ Retar a un usuario…',
+      detail: '',
+      command: 'challenge:',
+      disabled: false,
+    });
+    for (const [user, format] of Object.entries(challenges)) {
+      items.push({
+        kind: 'search',
+        name: `Aceptar reto de ${user}`,
+        detail: format,
+        command: `/accept ${user}`,
+        disabled: false,
+      });
+    }
+  }
+
+  const quick = sections.flatMap((s) => s.formats).filter((f) => f.quickSearch);
+  if (quick.length > 0) {
+    items.push({ kind: 'toggle', name: '★ Partida rápida', detail: '', command: '', disabled: true });
+    for (const f of quick) items.push(searchItem(f, f.fullName));
+  }
+
+  for (const s of sections) {
+    if (s.formats.length === 0) continue;
+    const open = expanded.has(s.name);
+    items.push({
+      kind: 'toggle',
+      name: `${open ? '▾' : '▸'} ${s.name} (${s.formats.length})`,
+      detail: '',
+      command: `toggle:${s.name}`,
+      disabled: false,
+    });
+    if (open) {
+      for (const f of s.formats) {
+        if (f.quickSearch) items.push(searchItem(f, f.name));
+        else
+          items.push({
+            kind: 'search',
+            name: f.name,
+            detail: f.needsTeam ? 'equipo' : 'reto',
+            command: '',
+            disabled: true,
+          });
+      }
+    }
+  }
+
+  return items;
+}
+
+// Tamaño del terminal en tiempo real: re-renderiza al redimensionar.
+function useTerminalSize(): { columns: number; rows: number } {
+  const { stdout } = useStdout();
+  const [size, setSize] = useState({
+    columns: stdout?.columns || 80,
+    rows: stdout?.rows || 24,
+  });
+  useEffect(() => {
+    if (!stdout) return;
+    const onResize = () =>
+      setSize({ columns: stdout.columns || 80, rows: stdout.rows || 24 });
+    stdout.on('resize', onResize);
+    return () => {
+      stdout.off('resize', onResize);
+    };
+  }, [stdout]);
+  return size;
 }
 
 export function App({ connection }: { connection: ShowdownConnection }) {
   const { exit } = useApp();
+  const { columns: cols, rows } = useTerminalSize();
   const [status, setStatus] = useState<ConnectionStatus>('idle');
   const [rooms, setRooms] = useState<Rooms>({
     order: [GLOBAL_ROOM],
     messages: { [GLOBAL_ROOM]: [] },
   });
-  const [active, setActive] = useState(0);
+  const [activeId, setActiveId] = useState<string>(GLOBAL_ROOM);
+  const [buffer, setBuffer] = useState('');
+  const [mode, setMode] = useState<'nav' | 'input'>('input');
+  const [cursor, setCursor] = useState(0);
+  const [battleViews, setBattleViews] = useState<Record<string, BattleView>>({});
+  const [battleLogs, setBattleLogs] = useState<Record<string, string[]>>({});
+  const [battleResults, setBattleResults] = useState<Record<string, BattleResult>>({});
+  const [pending, setPending] = useState<Record<string, boolean>>({});
+  const [timers, setTimers] = useState<Record<string, { on: boolean; text: string }>>({});
+  const [formats, setFormats] = useState<FormatSection[]>([]);
+  const [username, setUsername] = useState('');
+  const [searching, setSearching] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [challenges, setChallenges] = useState<Record<string, string>>({});
+  const [challengeTo, setChallengeTo] = useState<string | null>(null);
+  const [inputPurpose, setInputPurpose] = useState<
+    'command' | 'challenge' | 'login-user' | 'login-pass'
+  >('command');
+  const [account, setAccount] = useState<string | null>(
+    loadSession()?.username ?? null,
+  );
+  const [pendingUser, setPendingUser] = useState('');
+  const [lastError, setLastError] = useState('');
+  // Mecánica armada (tera/mega/dynamax) que se aplicará al próximo movimiento.
+  const [armed, setArmed] = useState<string | null>(null);
+  const [showHelp, setShowHelp] = useState(false);
+  const battles = useRef<Map<string, BattleEntry>>(new Map());
+  const usernameRef = useRef('');
 
-  useInput((input, key) => {
-    if (input === 'q' || (key.ctrl && input === 'c')) {
+  const battleView = battleViews[activeId];
+  const ended = battleResults[activeId];
+  const inBattle = activeId.startsWith('battle-') && !!battleView;
+  const actions =
+    inBattle && battleView && !battleView.waiting && !ended
+      ? buildActions(battleView)
+      : activeId === GLOBAL_ROOM
+        ? buildHomeItems(formats, searching, expanded, challenges, challengeTo, account)
+        : [];
+  const curCursor = effectiveCursor(actions, cursor);
+  const rootWidth = inBattle ? Math.min(cols, 120) : Math.min(cols, 64);
+  const logLines = Math.max(8, rows - 10);
+  // Registro adaptable: al lado del tablero si hay sitio, debajo si es estrecha.
+  const BOARD_W = 40;
+  const wide = cols >= BOARD_W + 46;
+  const boardW = wide ? BOARD_W : rootWidth;
+  const logRows = wide ? logLines : Math.max(5, rows - 32);
+
+  useEffect(() => {
+    setMode(isNavRoom(activeId) ? 'nav' : 'input');
+    setBuffer('');
+    setInputPurpose('command');
+    setChallengeTo(null);
+  }, [activeId]);
+
+  // Reinicia el cursor y desarma la mecánica al empezar un turno nuevo / cambio
+  // forzado / preview.
+  useEffect(() => {
+    setCursor(actions.length ? firstEnabled(actions) : 0);
+    setArmed(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId, battleView?.turn, battleView?.forceSwitch, battleView?.teamPreview]);
+
+  const switchRoom = (dir: number) => {
+    const i = rooms.order.indexOf(activeId);
+    const ni = Math.max(0, Math.min(rooms.order.length - 1, (i < 0 ? 0 : i) + dir));
+    setActiveId(rooms.order[ni] ?? GLOBAL_ROOM);
+  };
+
+  const removeRoom = (id: string) => {
+    if (id === GLOBAL_ROOM) return;
+    battles.current.delete(id);
+    setBattleViews((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setBattleLogs((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setTimers((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setBattleResults((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setPending((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setRooms((prev) => ({
+      order: prev.order.filter((r) => r !== id),
+      messages: Object.fromEntries(
+        Object.entries(prev.messages).filter(([r]) => r !== id),
+      ),
+    }));
+    setActiveId((cur) => (cur === id ? GLOBAL_ROOM : cur));
+  };
+
+  const closeRoom = (id: string) => {
+    if (id === GLOBAL_ROOM) return;
+    connection.send('/leave', id);
+    removeRoom(id);
+  };
+
+  const submit = (raw: string) => {
+    const text = raw.trim();
+    if (!text) return;
+    connection.send(text, activeId === GLOBAL_ROOM ? '' : activeId);
+  };
+
+  useInput((ch, key) => {
+    if (key.ctrl && ch === 'c') {
       connection.close();
       exit();
       return;
     }
-    if (key.leftArrow) setActive((i) => Math.max(0, i - 1));
-    if (key.rightArrow || key.tab) {
-      setActive((i) => Math.min(rooms.order.length - 1, i + 1));
+    // Con la ayuda abierta solo se puede cerrar (o salir con Ctrl+C, ya tratado).
+    if (showHelp) {
+      if (ch === '?' || key.escape) setShowHelp(false);
+      return;
+    }
+    if (key.ctrl && ch === 'w') {
+      closeRoom(activeId);
+      return;
+    }
+    if (key.ctrl && ch === 't') {
+      if (activeId.startsWith('battle-')) {
+        connection.send(`/timer ${timers[activeId]?.on ? 'off' : 'on'}`, activeId);
+      }
+      return;
+    }
+    if (key.leftArrow || key.rightArrow) {
+      if (mode === 'input' && buffer.length > 0) return; // no perder el borrador
+      switchRoom(key.leftArrow ? -1 : 1);
+      return;
+    }
+
+    if (mode === 'input') {
+      if (key.return) {
+        if (inputPurpose === 'challenge') {
+          const user = buffer.trim();
+          setInputPurpose('command');
+          setBuffer('');
+          if (user) setChallengeTo(user);
+          setMode('nav');
+          return;
+        }
+        if (inputPurpose === 'login-user') {
+          const user = buffer.trim();
+          setBuffer('');
+          if (user) {
+            setPendingUser(user);
+            setInputPurpose('login-pass');
+          } else {
+            setInputPurpose('command');
+            setMode('nav');
+          }
+          return;
+        }
+        if (inputPurpose === 'login-pass') {
+          const pass = buffer;
+          setBuffer('');
+          setInputPurpose('command');
+          setMode('nav');
+          if (pass) connection.login(pendingUser, pass);
+          return;
+        }
+        submit(buffer);
+        setBuffer('');
+        if (isNavRoom(activeId)) setMode('nav');
+        return;
+      }
+      if (key.tab) {
+        if (isNavRoom(activeId)) setMode('nav');
+        return;
+      }
+      if (key.escape) {
+        setBuffer('');
+        setInputPurpose('command');
+        if (isNavRoom(activeId)) setMode('nav');
+        return;
+      }
+      if (key.backspace || key.delete) return setBuffer((b) => b.slice(0, -1));
+      if (key.upArrow || key.downArrow || key.ctrl || key.meta) return;
+      if (ch) setBuffer((b) => b + ch);
+      return;
+    }
+
+    if (ch === '?') {
+      setShowHelp(true);
+      return;
+    }
+
+    // Armar/desarmar una mecánica (tera/mega/dynamax) con su tecla.
+    if (inBattle && battleView && ch && !key.ctrl && !key.meta) {
+      const g = battleView.gimmicks.find((gm) => gm.key === ch);
+      if (g) {
+        setArmed((cur) => (cur === g.keyword ? null : g.keyword));
+        return;
+      }
+    }
+
+    if (key.upArrow) return setCursor((c) => nextEnabled(actions, c, -1));
+    if (key.downArrow) return setCursor((c) => nextEnabled(actions, c, 1));
+    if (key.return) {
+      const a = actions[curCursor];
+      if (!a || a.disabled) return;
+      if (a.kind === 'toggle') {
+        const name = a.command.slice('toggle:'.length);
+        setExpanded((prev) => {
+          const next = new Set(prev);
+          if (next.has(name)) next.delete(name);
+          else next.add(name);
+          return next;
+        });
+        return;
+      }
+      if (a.kind === 'challenge') {
+        setInputPurpose('challenge');
+        setMode('input');
+        setBuffer('');
+        return;
+      }
+      if (a.kind === 'login') {
+        setInputPurpose('login-user');
+        setMode('input');
+        setBuffer('');
+        return;
+      }
+      if (a.kind === 'logout') {
+        connection.logout();
+        clearSession();
+        setAccount(null);
+        return;
+      }
+      if (inBattle && (a.kind === 'move' || a.kind === 'switch')) {
+        if (pending[activeId]) return; // ya elegiste este turno
+        setPending((p) => ({ ...p, [activeId]: true }));
+      }
+      if (a.command) {
+        const prefix = activeId === GLOBAL_ROOM ? '' : activeId;
+        // retar/aceptar necesita fijar el equipo (null para formatos random)
+        if (a.command.startsWith('/challenge') || a.command.startsWith('/accept')) {
+          connection.send('/utm null', '');
+        }
+        // la mecánica armada se envía como sufijo del movimiento elegido
+        const command =
+          a.kind === 'move' && armed ? `${a.command} ${armed}` : a.command;
+        connection.send(command, prefix);
+        if (armed) setArmed(null);
+        if (challengeTo) setChallengeTo(null);
+      }
+      return;
+    }
+    if (key.escape) {
+      if (challengeTo) setChallengeTo(null);
+      return;
+    }
+    if (key.tab) {
+      setMode('input');
+      setBuffer('');
     }
   });
 
   useEffect(() => {
-    const onStatus = (s: ConnectionStatus) => setStatus(s);
+    const onStatus = (s: ConnectionStatus) => {
+      setStatus(s);
+      if (s === 'connected') setLastError('');
+    };
     const onLine = (line: string, room: string) => {
       const msg = parseLine(line);
       const id = routeOf(msg.type, room);
+
+      if (msg.type === 'formats') {
+        setFormats(parseFormats(msg.body));
+      } else if (msg.type === 'updateuser') {
+        const name = msg.body.split('|')[0]?.replace(/^[^a-zA-Z0-9]+/, '') ?? '';
+        usernameRef.current = name;
+        setUsername(name);
+      } else if (msg.type === 'updatesearch') {
+        try {
+          const j = JSON.parse(msg.body) as { searching?: string[] };
+          setSearching(Array.isArray(j.searching) ? j.searching : []);
+        } catch {
+          // ignore
+        }
+      } else if (msg.type === 'updatechallenges') {
+        try {
+          const j = JSON.parse(msg.body) as {
+            challengesFrom?: Record<string, string>;
+          };
+          setChallenges((c) => ({ ...c, ...(j.challengesFrom ?? {}) }));
+        } catch {
+          // ignore
+        }
+      } else if (msg.type === 'pm') {
+        // Los retos entrantes llegan como PM: |pm|EMISOR|YO|/challenge FORMATO
+        const p = msg.body.split('|');
+        const sender = (p[0] ?? '').replace(/^[^A-Za-z0-9]+/, '').trim();
+        const content = p[2] ?? '';
+        if (content.startsWith('/challenge') && toID(sender) !== toID(usernameRef.current)) {
+          const format = content.slice('/challenge'.length).trim();
+          setChallenges((c) => {
+            const next = { ...c };
+            if (format) next[sender] = format;
+            else delete next[sender];
+            return next;
+          });
+        }
+      }
+
+      // salas cerradas por el servidor: liberar recursos
+      if (msg.type === 'deinit' || msg.type === 'noinit') {
+        removeRoom(id);
+        return;
+      }
+
       setRooms((prev) => {
         const existing = prev.messages[id] ?? [];
         const merged = [...existing, msg];
@@ -65,105 +550,232 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           messages: { ...prev.messages, [id]: capped },
         };
       });
+
+      if (id.startsWith('battle-')) {
+        let entry = battles.current.get(id);
+        if (!entry) {
+          const battle = createBattle();
+          entry = { battle, formatter: createFormatter(battle), log: [] };
+          battles.current.set(id, entry);
+          setActiveId(id); // autofoco a la batalla recién iniciada
+        }
+        if (msg.type === 'request') {
+          entry.request = parseRequest(msg.body);
+          entry.myId = entry.request?.side?.id ?? entry.myId;
+          if (entry.myId) setPerspective(entry.formatter, entry.myId);
+          setPending((p) => ({ ...p, [id]: false }));
+        } else {
+          if (line.startsWith('|player|')) {
+            const parts = line.split('|');
+            if (parts[3] && toID(parts[3]) === toID(usernameRef.current)) {
+              entry.myId = parts[2];
+              if (entry.myId) setPerspective(entry.formatter, entry.myId);
+            }
+          }
+          if (msg.type === 'win') {
+            const won = toID(msg.body) === toID(usernameRef.current);
+            setBattleResults((r) => ({
+              ...r,
+              [id]: { outcome: won ? 'win' : 'loss', winner: msg.body },
+            }));
+          } else if (msg.type === 'tie') {
+            setBattleResults((r) => ({ ...r, [id]: { outcome: 'tie', winner: '' } }));
+          }
+          if (msg.type === 'inactive' || msg.type === 'inactiveoff') {
+            setTimers((t) => ({
+              ...t,
+              [id]: { on: msg.type === 'inactive', text: msg.body },
+            }));
+          } else {
+            // registro legible ANTES de aplicar la línea (los cambios
+            // necesitan saber quién sale del campo)
+            let out = formatLogLine(entry.formatter, line);
+            if (out.length === 0 && (msg.type === 'c' || msg.type === 'c:')) {
+              const p = msg.body.split('|');
+              const user = (msg.type === 'c:' ? p[1] : p[0]) ?? '';
+              const text = (msg.type === 'c:' ? p.slice(2) : p.slice(1)).join('|');
+              out = [`${user.replace(/^[^A-Za-z0-9]+/, '')}: ${text}`];
+            }
+            // |raw| trae el cambio de ELO al terminar (HTML): lo pasamos a texto
+            if (out.length === 0 && msg.type === 'raw') {
+              const t = stripHtml(msg.body);
+              if (t) out = [t];
+            }
+            if (out.length > 0) {
+              entry.log.push(...out);
+              if (entry.log.length > MAX_PER_ROOM) {
+                entry.log.splice(0, entry.log.length - MAX_PER_ROOM);
+              }
+            }
+          }
+          try {
+            entry.battle.add(line);
+          } catch {
+            // líneas de la sala que no son de batalla
+          }
+        }
+        const view = snapshot(entry.battle, entry.myId, entry.request);
+        setBattleViews((prev) => ({ ...prev, [id]: view }));
+        setBattleLogs((prev) => ({ ...prev, [id]: entry.log.slice() }));
+      }
     };
-    const onError = (err: Error) => onLine(`|error|${err.message}`, '');
+    const onError = (err: Error) => setLastError(err.message);
+    const onSession = (s: Session) => {
+      saveSession(s);
+      setAccount(s.username);
+      setLastError('');
+    };
+    const onLoggedOut = () => {
+      clearSession();
+      setAccount(null);
+    };
 
     connection.on('status', onStatus);
     connection.on('line', onLine);
     connection.on('error', onError);
+    connection.on('session', onSession);
+    connection.on('loggedout', onLoggedOut);
     connection.connect();
 
     return () => {
       connection.off('status', onStatus);
       connection.off('line', onLine);
       connection.off('error', onError);
+      connection.off('session', onSession);
+      connection.off('loggedout', onLoggedOut);
       connection.close();
     };
   }, [connection]);
 
-  const activeIndex = Math.min(active, rooms.order.length - 1);
-  const activeId = rooms.order[activeIndex] ?? GLOBAL_ROOM;
   const messages = rooms.messages[activeId] ?? [];
-  const visible = messages.slice(-VISIBLE);
   const badge = STATUS_BADGE[status];
 
   return (
-    <Box flexDirection="column">
-      <Box
-        borderStyle="round"
-        borderColor="magenta"
-        paddingX={1}
-        justifyContent="space-between"
-      >
+    <Box flexDirection="column" width={rootWidth}>
+      <Box justifyContent="space-between">
         <Text bold color="magenta">
-          PKS-TUI · Pokémon Showdown
+          PKS-TUI
         </Text>
         <Text color={badge.color}>{badge.text}</Text>
       </Box>
 
+      <Box flexWrap="wrap">
+        {rooms.order.map((id) => (
+          <Box key={id} marginRight={1}>
+            <Text
+              color={id === activeId ? 'black' : 'gray'}
+              backgroundColor={id === activeId ? 'cyan' : undefined}
+              bold={id === activeId}
+            >
+              {' '}
+              {tabLabel(id)}
+              {' '}
+            </Text>
+          </Box>
+        ))}
+      </Box>
+
+      {status !== 'connected' && lastError ? (
+        <Text color="red">⚠ {lastError}</Text>
+      ) : null}
+
+      {inBattle && timers[activeId]?.on ? (
+        <Text color="yellow" wrap="wrap">
+          ⏱ {timers[activeId]?.text}
+        </Text>
+      ) : null}
+
+      {showHelp ? (
+        <HelpPanel width={rootWidth} minHeight={logLines} />
+      ) : inBattle && battleView ? (
+        <Box flexDirection={wide ? 'row' : 'column'}>
+          <BattleBoard
+            view={battleView}
+            actions={actions}
+            cursor={curCursor}
+            result={ended}
+            armed={armed}
+            width={boardW}
+          />
+          <Panel
+            title="REGISTRO"
+            width={wide ? undefined : boardW}
+            flexGrow={wide ? 1 : undefined}
+            minHeight={wide ? logLines : logRows}
+          >
+            {(battleLogs[activeId] ?? []).slice(-logRows).map((l, i) => (
+              <Text key={i} wrap="truncate-end">
+                {l}
+              </Text>
+            ))}
+          </Panel>
+        </Box>
+      ) : activeId === GLOBAL_ROOM ? (
+        <Box
+          flexDirection="column"
+          borderStyle="round"
+          borderColor="gray"
+          paddingX={1}
+          minHeight={logLines}
+        >
+          <Home
+            items={actions}
+            cursor={curCursor}
+            username={username}
+            searching={searching}
+            challengeTo={challengeTo}
+            rows={logLines}
+          />
+        </Box>
+      ) : (
+        <Box
+          flexDirection="column"
+          borderStyle="round"
+          borderColor="gray"
+          paddingX={1}
+          minHeight={logLines}
+        >
+          <ChatLog messages={messages} lines={logLines} />
+        </Box>
+      )}
+
       <Box>
-        <Box
-          flexDirection="column"
-          borderStyle="round"
-          borderColor="gray"
-          paddingX={1}
-          width={24}
-          height={VISIBLE + 2}
-        >
-          <Text bold dimColor>
-            SALAS
-          </Text>
-          {rooms.order.map((id, i) => {
-            const isActive = i === activeIndex;
-            const count = rooms.messages[id]?.length ?? 0;
-            return (
-              <Text
-                key={id || 'global'}
-                color={isActive ? 'cyan' : undefined}
-                bold={isActive}
-                wrap="truncate-end"
-              >
-                {isActive ? '❯ ' : '  '}
-                {roomLabel(id)} <Text dimColor>({count})</Text>
+        {mode === 'input' ? (
+          <>
+            <Text color="cyan">
+              {inputPurpose === 'challenge'
+                ? 'Retar a: '
+                : inputPurpose === 'login-user'
+                  ? 'Usuario: '
+                  : inputPurpose === 'login-pass'
+                    ? 'Contraseña: '
+                    : '❯ '}
+            </Text>
+            <Box flexGrow={1}>
+              <Text wrap="truncate-start">
+                {inputPurpose === 'login-pass' ? '*'.repeat(buffer.length) : buffer}
               </Text>
-            );
-          })}
-        </Box>
-
-        <Box
-          flexDirection="column"
-          borderStyle="round"
-          borderColor="gray"
-          paddingX={1}
-          height={VISIBLE + 2}
-          flexGrow={1}
-        >
-          {visible.length === 0 ? (
-            <Text dimColor>Sin mensajes en «{roomLabel(activeId)}»…</Text>
-          ) : (
-            visible.map((m, i) => (
-              <Text
-                key={messages.length - visible.length + i}
-                wrap="truncate-end"
-              >
-                <Text color={colorFor(m.type)}>{m.type || '·'}</Text>
-                <Text dimColor> │ </Text>
-                {m.body}
-              </Text>
-            ))
-          )}
-        </Box>
+            </Box>
+            <Text color="cyan">▏</Text>
+          </>
+        ) : (
+          <Text dimColor>❯ (Tab para escribir)</Text>
+        )}
       </Box>
 
-      <Box paddingX={1} justifyContent="space-between">
-        <Text dimColor>
-          {rooms.order.length} salas · {messages.length} mensajes aquí
-        </Text>
-        <Text dimColor>
-          <Text color="cyan">←/→</Text> cambiar sala · <Text color="cyan">q</Text>{' '}
-          salir
-        </Text>
-      </Box>
+      <Text dimColor>
+        {showHelp
+          ? '? / Esc cerrar ayuda'
+          : mode === 'input'
+            ? 'Enter enviar · Tab volver · ←→ sala · Ctrl+W cerrar · Ctrl+C salir'
+            : inBattle
+              ? `↑↓ elegir · Enter${
+                  battleView && battleView.gimmicks.length > 0
+                    ? ' · ' + battleView.gimmicks.map((g) => g.key).join('/') + ' mecánica'
+                    : ''
+                } · Ctrl+T timer · ? ayuda`
+              : '↑↓ elegir · Enter buscar · Tab escribir · ←→ sala · ? ayuda'}
+      </Text>
     </Box>
   );
 }
