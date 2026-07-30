@@ -21,6 +21,10 @@ export interface MonView {
   speedRange?: { min: number; max: number };
   boosts?: string;
   tera?: string;
+  teraType?: string;
+  item?: string;
+  ability?: string;
+  types: string[];
 }
 
 export interface MoveView {
@@ -28,6 +32,8 @@ export interface MoveView {
   pp: number;
   maxpp: number;
   disabled: boolean;
+  // Multiplicador de efectividad de tipo contra el rival (0, 0.25, 0.5, 1, 2, 4).
+  effect?: number;
 }
 
 export interface TeamMon {
@@ -40,6 +46,9 @@ export interface TeamMon {
   active: boolean;
   speed?: number;
   moves: string[];
+  item?: string;
+  ability?: string;
+  tera?: string;
 }
 
 export interface RevealedMon {
@@ -53,6 +62,14 @@ interface SideView {
   conditions: string[];
   revealed: RevealedMon[];
   unknown: number;
+  rating?: string;
+}
+
+// Mecánica de batalla que puedo activar este turno (tera/mega/dynamax…).
+export interface Gimmick {
+  key: string; // tecla para armarla
+  keyword: string; // sufijo para "/choose move N <keyword>"
+  label: string;
 }
 
 export interface BattleView {
@@ -67,6 +84,8 @@ export interface BattleView {
   canSwitch: boolean;
   teamPreview: boolean;
   singles: boolean;
+  gimmicks: Gimmick[];
+  rated: boolean;
 }
 
 interface RequestPokemon {
@@ -76,6 +95,10 @@ interface RequestPokemon {
   active?: boolean;
   stats?: { atk: number; def: number; spa: number; spd: number; spe: number };
   moves?: string[];
+  item?: string;
+  ability?: string;
+  baseAbility?: string;
+  teraType?: string;
 }
 
 interface RequestLike {
@@ -86,6 +109,10 @@ interface RequestLike {
     trapped?: boolean;
     maybeTrapped?: boolean;
     moves?: Array<{ move: string; pp?: number; maxpp?: number; disabled?: boolean }>;
+    canTerastallize?: string;
+    canMegaEvo?: boolean;
+    canDynamax?: boolean;
+    canUltraBurst?: boolean;
   }>;
   side?: { id?: string; pokemon?: RequestPokemon[] };
 }
@@ -133,23 +160,58 @@ function moveName(id: string): string {
   return gen9.moves.get(id)?.name ?? id;
 }
 
-function statValue(base: number, iv: number, ev: number, level: number, nature: number): number {
-  return Math.floor(
-    (Math.floor(((2 * base + iv + Math.floor(ev / 4)) * level) / 100) + 5) * nature,
-  );
+// Objeto/habilidad llegan como id (minúsculas, sin espacios); los mostramos con
+// su nombre legible. Devuelve undefined si el dato aún no se conoce.
+function itemName(id?: string): string | undefined {
+  return id ? (gen9.items.get(id)?.name ?? id) : undefined;
 }
 
-// Rango de velocidad real posible del rival: del mínimo (0 IV/EV, naturaleza -)
-// al máximo (31 IV, 252 EV, naturaleza +).
+function abilityName(id?: string): string | undefined {
+  return id ? (gen9.abilities.get(id)?.name ?? id) : undefined;
+}
+
+// Tipos actuales del Pokémon (el getter ya contempla teralización); [] si no
+// se conoce la especie.
+function monTypes(p: Pokemon): string[] {
+  try {
+    return [...p.types];
+  } catch {
+    return [];
+  }
+}
+
+// Réplica del getSpeedRange del cliente de Showdown: rango de velocidad real
+// posible del rival, del mínimo (0 IV/EV, naturaleza -) al máximo (31 IV, 252
+// EV = +94, naturaleza +). En tiers "Random" la naturaleza es neutra (×1), no
+// ±10%, así que el rango sale más estrecho (idéntico a lo que ves en Showdown).
 function speedRange(
   name: string,
   level: number,
+  tier: string,
+  nature?: string,
 ): { min: number; max: number } | undefined {
   const base = baseSpeed(name);
   if (base == null) return undefined;
+  const tr = Math.trunc;
+  let minMult = 0.9;
+  let maxMult = 1.1;
+  if (tier.includes('Random')) {
+    minMult = 1;
+    maxMult = 1;
+  }
+  // Si la naturaleza es conocida, acota el multiplicador correspondiente.
+  if (nature) {
+    const nat = gen9.natures.get(nature);
+    if (nat?.minus === 'spe') maxMult = 0.9;
+    else if (nat?.plus === 'spe') minMult = 1.1;
+    else {
+      minMult = 1;
+      maxMult = 1;
+    }
+  }
   return {
-    min: statValue(base, 0, 0, level, 0.9),
-    max: statValue(base, 31, 252, level, 1.1),
+    min: tr(tr((2 * base * level) / 100 + 5) * minMult),
+    max: tr(tr(((2 * base + 94) * level) / 100 + 5) * maxMult),
   };
 }
 
@@ -178,6 +240,9 @@ function monView(p: Pokemon | null): MonView | undefined {
     fainted: p.fainted,
     boosts: fmtBoosts(p.boosts),
     tera: p.terastallized,
+    item: itemName(p.item),
+    ability: abilityName(p.ability) ?? abilityName(p.baseAbility),
+    types: monTypes(p),
   };
 }
 
@@ -248,25 +313,64 @@ export function snapshot(
       active: Boolean(p.active),
       speed: p.stats?.spe,
       moves: (p.moves ?? []).map(moveName),
+      item: itemName(p.item),
+      ability: abilityName(p.ability) ?? abilityName(p.baseAbility),
+      tera: p.teraType,
     };
   });
 
+  // De mi Pokémon activo conozco la build entera por el request; la uso para
+  // rellenar velocidad, objeto y habilidad aunque aún no se hayan revelado.
+  const meReq = reqTeam.find((p) => p.active);
   const meMon = monView(me.active[0]);
-  if (meMon) meMon.speed = reqTeam.find((p) => p.active)?.stats?.spe;
+  if (meMon) {
+    meMon.speed = meReq?.stats?.spe;
+    meMon.item = itemName(meReq?.item) ?? meMon.item;
+    meMon.ability =
+      abilityName(meReq?.ability) ?? abilityName(meReq?.baseAbility) ?? meMon.ability;
+    meMon.teraType = meReq?.teraType ?? meMon.teraType;
+  }
   const foeMon = monView(foe.active[0]);
-  if (foeMon) foeMon.speedRange = speedRange(foeMon.name, foeMon.level);
+  if (foeMon) {
+    foeMon.speedRange = speedRange(
+      foeMon.name,
+      foeMon.level,
+      battle.tier,
+      foe.active[0]?.nature,
+    );
+  }
 
-  const moves: MoveView[] = (request?.active?.[0]?.moves ?? []).map((m) => ({
-    name: m.move,
-    pp: m.pp ?? 0,
-    maxpp: m.maxpp ?? 0,
-    disabled: Boolean(m.disabled),
-  }));
+  // Efectividad de cada movimiento (de ataque) contra los tipos del rival.
+  const foePoke = foe.active[0];
+  const moves: MoveView[] = (request?.active?.[0]?.moves ?? []).map((m) => {
+    const mv = gen9.moves.get(m.move);
+    let effect: number | undefined;
+    if (foePoke && mv && mv.category !== 'Status') {
+      effect = gen9.types.totalEffectiveness(mv.type, foePoke.types);
+    }
+    return {
+      name: m.move,
+      pp: m.pp ?? 0,
+      maxpp: m.maxpp ?? 0,
+      disabled: Boolean(m.disabled),
+      effect,
+    };
+  });
 
   const fs = request?.forceSwitch;
   const forceSwitch = Array.isArray(fs) ? fs.some(Boolean) : Boolean(fs);
-  const trapped = Boolean(request?.active?.[0]?.trapped);
+  const act = request?.active?.[0];
+  const trapped = Boolean(act?.trapped);
   const teamPreview = Boolean(request?.teamPreview);
+
+  // Mecánicas que puedo activar este turno: se aplican como sufijo del /choose.
+  const gimmicks: Gimmick[] = [];
+  if (act?.canTerastallize)
+    gimmicks.push({ key: 't', keyword: 'terastallize', label: `Tera ${act.canTerastallize}` });
+  if (act?.canMegaEvo) gimmicks.push({ key: 'm', keyword: 'mega', label: 'Mega' });
+  if (act?.canUltraBurst)
+    gimmicks.push({ key: 'u', keyword: 'ultra', label: 'Ultra Burst' });
+  if (act?.canDynamax) gimmicks.push({ key: 'd', keyword: 'dynamax', label: 'Dynamax' });
 
   // Mi equipo lo conozco entero (del request); del rival solo lo revelado.
   const meRevealed: RevealedMon[] = team.map((t) => ({
@@ -288,6 +392,7 @@ export function snapshot(
       conditions: sideCond(me),
       revealed: meRevealed,
       unknown: 0,
+      rating: me.rating || undefined,
     },
     foe: {
       name: foe.name || 'Rival',
@@ -295,6 +400,7 @@ export function snapshot(
       conditions: sideCond(foe),
       revealed: foeRevealed,
       unknown: foeUnknown,
+      rating: foe.rating || undefined,
     },
     field: {
       weather: f.weather ? (WEATHER_LABEL[f.weather] ?? f.weather) : undefined,
@@ -311,6 +417,8 @@ export function snapshot(
     canSwitch: forceSwitch || (!!request?.active && !trapped),
     teamPreview,
     singles: battle.gameType === 'singles',
+    gimmicks,
+    rated: Boolean(battle.rated),
   };
 }
 
@@ -321,6 +429,10 @@ export interface Action {
   command: string;
   disabled: boolean;
   moves?: string[];
+  item?: string;
+  ability?: string;
+  tera?: string;
+  effect?: number;
 }
 
 // Menú unificado: primero los movimientos, luego los cambios disponibles.
@@ -344,6 +456,7 @@ export function buildActions(view: BattleView): Action[] {
       detail: `${m.pp}/${m.maxpp}`,
       command: `/choose move ${i + 1}`,
       disabled: m.disabled,
+      effect: m.effect,
     });
   });
   if (view.canSwitch) {
@@ -356,10 +469,31 @@ export function buildActions(view: BattleView): Action[] {
         command: `/choose switch ${t.index}`,
         disabled: false,
         moves: t.moves,
+        item: t.item,
+        ability: t.ability,
+        tera: t.tera,
       });
     }
   }
   return actions;
+}
+
+// Los mensajes |raw| (p.ej. el cambio de ELO al final) son HTML; los pasamos a
+// texto plano para poder mostrarlos en el registro de la batalla.
+export function stripHtml(html: string): string {
+  return html
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&rarr;/g, '→')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&(?:apos|#0?39);/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 // --- Log de batalla legible (vía @pkmn/view) ---
