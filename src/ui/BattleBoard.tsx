@@ -1,5 +1,5 @@
 import { Box, Text } from 'ink';
-import type { Action, BattleView, MonView } from '../battle/battle';
+import type { Action, BattleView, MonView, RevealedMon } from '../battle/battle';
 
 const BAR = 14;
 
@@ -44,6 +44,31 @@ function Conditions({ list }: { list: string[] }) {
     return null;
   }
   return <Text color="redBright">▲ {list.join(' · ')}</Text>;
+}
+
+// Revelados (nombre; tachado si debilitado) + ○ por cada uno aún desconocido.
+function TeamLine({ revealed, unknown }: { revealed: RevealedMon[]; unknown: number }) {
+  if (revealed.length === 0 && unknown === 0) {
+    return null;
+  }
+  return (
+    <Text wrap="wrap">
+      {revealed.map((r, i) => (
+        <Text key={i}>
+          {i > 0 ? ' · ' : ''}
+          <Text dimColor={r.fainted} strikethrough={r.fainted}>
+            {r.name}
+          </Text>
+        </Text>
+      ))}
+      {unknown > 0 ? (
+        <Text dimColor>
+          {revealed.length > 0 ? '  ' : ''}
+          {'○'.repeat(unknown)}
+        </Text>
+      ) : null}
+    </Text>
+  );
 }
 
 function Mon({ mon }: { mon?: MonView }) {
@@ -137,7 +162,7 @@ function Menu({
             {a.name} <Text dimColor>{a.detail}</Text>
           </Text>
           {i === cursor && a.kind === 'switch' && a.moves && a.moves.length > 0 ? (
-            <Text dimColor wrap="truncate-end">
+            <Text dimColor wrap="wrap">
               {'  ↳ '}
               {a.moves.join(', ')}
             </Text>
@@ -179,12 +204,14 @@ export function BattleBoard({
       </Box>
       <Mon mon={view.foe.active} />
       <Conditions list={view.foe.conditions} />
+      <TeamLine revealed={view.foe.revealed} unknown={view.foe.unknown} />
 
       <Box marginTop={1}>
         <Text dimColor>tú</Text>
       </Box>
       <Mon mon={view.me.active} />
       <Conditions list={view.me.conditions} />
+      <TeamLine revealed={view.me.revealed} unknown={view.me.unknown} />
 
       <Box marginTop={1} flexDirection="column">
         {result ? (

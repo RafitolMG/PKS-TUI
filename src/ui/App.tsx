@@ -225,8 +225,8 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         ? buildHomeItems(formats, searching, expanded, challenges, challengeTo)
         : [];
   const curCursor = effectiveCursor(actions, cursor);
-  const rootWidth = inBattle ? cols : Math.min(cols, 64);
-  const boardWidth = Math.max(28, Math.min(46, Math.floor(cols * 0.42)));
+  const rootWidth = inBattle ? Math.min(cols, 96) : Math.min(cols, 64);
+  const boardWidth = Math.max(30, Math.min(50, Math.floor(rootWidth * 0.5)));
   const logLines = Math.max(8, rows - 10);
 
   useEffect(() => {

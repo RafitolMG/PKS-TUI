@@ -42,10 +42,23 @@ export interface TeamMon {
   moves: string[];
 }
 
+export interface RevealedMon {
+  name: string;
+  fainted: boolean;
+}
+
+interface SideView {
+  name: string;
+  active?: MonView;
+  conditions: string[];
+  revealed: RevealedMon[];
+  unknown: number;
+}
+
 export interface BattleView {
   turn: number;
-  me: { name: string; active?: MonView; conditions: string[] };
-  foe: { name: string; active?: MonView; conditions: string[] };
+  me: SideView;
+  foe: SideView;
   field: { weather?: string; terrain?: string; rooms: string[] };
   moves: MoveView[];
   team: TeamMon[];
@@ -255,11 +268,34 @@ export function snapshot(
   const trapped = Boolean(request?.active?.[0]?.trapped);
   const teamPreview = Boolean(request?.teamPreview);
 
+  // Mi equipo lo conozco entero (del request); del rival solo lo revelado.
+  const meRevealed: RevealedMon[] = team.map((t) => ({
+    name: t.name,
+    fainted: t.fainted,
+  }));
+  const foeRevealed: RevealedMon[] = foe.team.map((p) => ({
+    name: p.speciesForme,
+    fainted: p.fainted,
+  }));
+  const foeUnknown = Math.max(0, foe.totalPokemon - foe.team.length);
+
   const f = battle.field;
   return {
     turn: battle.turn,
-    me: { name: me.name || 'Tú', active: meMon, conditions: sideCond(me) },
-    foe: { name: foe.name || 'Rival', active: foeMon, conditions: sideCond(foe) },
+    me: {
+      name: me.name || 'Tú',
+      active: meMon,
+      conditions: sideCond(me),
+      revealed: meRevealed,
+      unknown: 0,
+    },
+    foe: {
+      name: foe.name || 'Rival',
+      active: foeMon,
+      conditions: sideCond(foe),
+      revealed: foeRevealed,
+      unknown: foeUnknown,
+    },
     field: {
       weather: f.weather ? (WEATHER_LABEL[f.weather] ?? f.weather) : undefined,
       terrain: f.terrain ? (TERRAIN_LABEL[f.terrain] ?? f.terrain) : undefined,
