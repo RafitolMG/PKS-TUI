@@ -2,6 +2,7 @@ export interface AppConfig {
   serverUrl: string;
   username: string;
   autojoin: string[];
+  password?: string;
 }
 
 export function loadConfig(): AppConfig {
@@ -14,5 +15,6 @@ export function loadConfig(): AppConfig {
       .split(',')
       .map((room) => room.trim())
       .filter(Boolean),
+    password: process.env.PKS_PASSWORD || undefined,
   };
 }

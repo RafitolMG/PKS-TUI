@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
+import { getAssertion } from './login';
 
 export type ConnectionStatus =
   | 'idle'
@@ -12,6 +13,7 @@ export interface ConnectionOptions {
   url: string;
   username: string;
   autojoin: string[];
+  password?: string;
 }
 
 const MAX_BACKOFF = 30_000;
@@ -96,15 +98,41 @@ export class ShowdownConnection extends EventEmitter {
     }
   }
 
+  private async loginWithPassword(challstr: string): Promise<void> {
+    try {
+      const assertion = await getAssertion(
+        challstr,
+        this.opts.username,
+        this.opts.password!,
+      );
+      if (assertion) {
+        this.send(`/trn ${this.opts.username},0,${assertion}`);
+      } else {
+        this.emit(
+          'error',
+          new Error('Login fallido: usuario o contraseña incorrectos'),
+        );
+      }
+    } catch (e) {
+      this.emit('error', e instanceof Error ? e : new Error(String(e)));
+    }
+  }
+
   private handleLine(line: string): void {
-    // login de invitado en servidores --no-security (assertion vacío)
     if (line.startsWith('|challstr|')) {
-      this.send(`/trn ${this.name},0,`);
+      const challstr = line.slice('|challstr|'.length);
+      if (this.opts.password) {
+        // usuario registrado: pedimos un assertion al servidor de login
+        void this.loginWithPassword(challstr);
+      } else {
+        // invitado en servidores --no-security (assertion vacío)
+        this.send(`/trn ${this.name},0,`);
+      }
       return;
     }
 
-    // si el nombre está pillado, reintentamos con un sufijo distinto
-    if (line.startsWith('|nametaken|')) {
+    // sin contraseña: si el nombre está pillado, probamos otro sufijo
+    if (line.startsWith('|nametaken|') && !this.opts.password) {
       this.name = `${this.opts.username}${Math.floor(Math.random() * 1000)}`;
       this.send(`/trn ${this.name},0,`);
       return;

@@ -9,6 +9,7 @@ const connection = new ShowdownConnection({
   url: config.serverUrl,
   username: config.username,
   autojoin: config.autojoin,
+  password: config.password,
 });
 
 render(<App connection={connection} />);
