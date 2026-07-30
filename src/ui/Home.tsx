@@ -45,7 +45,9 @@ export function Home({
         {items.length === 0 ? (
           <Text dimColor>Cargando…</Text>
         ) : (
-          visible.map((it, i) => {
+          <>
+            {start > 0 ? <Text dimColor>    ▲ más opciones</Text> : null}
+            {visible.map((it, i) => {
             const idx = start + i;
             const sel = idx === cursor;
             if (it.kind === 'toggle') {
@@ -80,7 +82,11 @@ export function Home({
                 {it.detail ? <Text dimColor> ({it.detail})</Text> : null}
               </Text>
             );
-          })
+            })}
+            {start + WINDOW < items.length ? (
+              <Text dimColor>    ▼ más opciones</Text>
+            ) : null}
+          </>
         )}
       </Box>
     </Box>

@@ -12,6 +12,7 @@ import {
   parseRequest,
   setPerspective,
   snapshot,
+  stripHtml,
   type Action,
   type BattleView,
 } from '../battle/battle';
@@ -19,6 +20,7 @@ import type { LogFormatter } from '@pkmn/view';
 import { BattleBoard } from './BattleBoard';
 import { ChatLog } from './ChatLog';
 import { Home } from './Home';
+import { HelpPanel, Panel } from './theme';
 import { parseFormats, toID, type FormatSection } from '../protocol/formats';
 
 const MAX_PER_ROOM = 500;
@@ -164,7 +166,7 @@ function buildHomeItems(
     const open = expanded.has(s.name);
     items.push({
       kind: 'toggle',
-      name: `${open ? '▾' : '▸'} ${s.name}`,
+      name: `${open ? '▾' : '▸'} ${s.name} (${s.formats.length})`,
       detail: '',
       command: `toggle:${s.name}`,
       disabled: false,
@@ -237,6 +239,9 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   );
   const [pendingUser, setPendingUser] = useState('');
   const [lastError, setLastError] = useState('');
+  // Mecánica armada (tera/mega/dynamax) que se aplicará al próximo movimiento.
+  const [armed, setArmed] = useState<string | null>(null);
+  const [showHelp, setShowHelp] = useState(false);
   const battles = useRef<Map<string, BattleEntry>>(new Map());
   const usernameRef = useRef('');
 
@@ -250,9 +255,13 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         ? buildHomeItems(formats, searching, expanded, challenges, challengeTo, account)
         : [];
   const curCursor = effectiveCursor(actions, cursor);
-  const rootWidth = inBattle ? Math.min(cols, 96) : Math.min(cols, 64);
-  const boardWidth = Math.max(30, Math.min(50, Math.floor(rootWidth * 0.5)));
+  const rootWidth = inBattle ? Math.min(cols, 120) : Math.min(cols, 64);
   const logLines = Math.max(8, rows - 10);
+  // Registro adaptable: al lado del tablero si hay sitio, debajo si es estrecha.
+  const BOARD_W = 40;
+  const wide = cols >= BOARD_W + 46;
+  const boardW = wide ? BOARD_W : rootWidth;
+  const logRows = wide ? logLines : Math.max(5, rows - 32);
 
   useEffect(() => {
     setMode(isNavRoom(activeId) ? 'nav' : 'input');
@@ -261,9 +270,11 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     setChallengeTo(null);
   }, [activeId]);
 
-  // Reinicia el cursor al empezar un turno nuevo / cambio forzado / preview.
+  // Reinicia el cursor y desarma la mecánica al empezar un turno nuevo / cambio
+  // forzado / preview.
   useEffect(() => {
     setCursor(actions.length ? firstEnabled(actions) : 0);
+    setArmed(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId, battleView?.turn, battleView?.forceSwitch, battleView?.teamPreview]);
 
@@ -326,6 +337,11 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     if (key.ctrl && ch === 'c') {
       connection.close();
       exit();
+      return;
+    }
+    // Con la ayuda abierta solo se puede cerrar (o salir con Ctrl+C, ya tratado).
+    if (showHelp) {
+      if (ch === '?' || key.escape) setShowHelp(false);
       return;
     }
     if (key.ctrl && ch === 'w') {
@@ -395,6 +411,20 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       return;
     }
 
+    if (ch === '?') {
+      setShowHelp(true);
+      return;
+    }
+
+    // Armar/desarmar una mecánica (tera/mega/dynamax) con su tecla.
+    if (inBattle && battleView && ch && !key.ctrl && !key.meta) {
+      const g = battleView.gimmicks.find((gm) => gm.key === ch);
+      if (g) {
+        setArmed((cur) => (cur === g.keyword ? null : g.keyword));
+        return;
+      }
+    }
+
     if (key.upArrow) return setCursor((c) => nextEnabled(actions, c, -1));
     if (key.downArrow) return setCursor((c) => nextEnabled(actions, c, 1));
     if (key.return) {
@@ -438,7 +468,11 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         if (a.command.startsWith('/challenge') || a.command.startsWith('/accept')) {
           connection.send('/utm null', '');
         }
-        connection.send(a.command, prefix);
+        // la mecánica armada se envía como sufijo del movimiento elegido
+        const command =
+          a.kind === 'move' && armed ? `${a.command} ${armed}` : a.command;
+        connection.send(command, prefix);
+        if (armed) setArmed(null);
         if (challengeTo) setChallengeTo(null);
       }
       return;
@@ -562,6 +596,11 @@ export function App({ connection }: { connection: ShowdownConnection }) {
               const text = (msg.type === 'c:' ? p.slice(2) : p.slice(1)).join('|');
               out = [`${user.replace(/^[^A-Za-z0-9]+/, '')}: ${text}`];
             }
+            // |raw| trae el cambio de ELO al terminar (HTML): lo pasamos a texto
+            if (out.length === 0 && msg.type === 'raw') {
+              const t = stripHtml(msg.body);
+              if (t) out = [t];
+            }
             if (out.length > 0) {
               entry.log.push(...out);
               if (entry.log.length > MAX_PER_ROOM) {
@@ -622,10 +661,17 @@ export function App({ connection }: { connection: ShowdownConnection }) {
 
       <Box flexWrap="wrap">
         {rooms.order.map((id) => (
-          <Text key={id} color={id === activeId ? 'cyan' : 'gray'} bold={id === activeId}>
-            {id === activeId ? '▸' : ' '}
-            {tabLabel(id)}{' '}
-          </Text>
+          <Box key={id} marginRight={1}>
+            <Text
+              color={id === activeId ? 'black' : 'gray'}
+              backgroundColor={id === activeId ? 'cyan' : undefined}
+              bold={id === activeId}
+            >
+              {' '}
+              {tabLabel(id)}
+              {' '}
+            </Text>
+          </Box>
         ))}
       </Box>
 
@@ -633,41 +679,36 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         <Text color="red">⚠ {lastError}</Text>
       ) : null}
 
-      {inBattle && battleView ? (
-        <Box>
-          <Box
-            flexDirection="column"
-            borderStyle="round"
-            borderColor="gray"
-            paddingX={1}
-            width={boardWidth}
-            minHeight={logLines}
+      {inBattle && timers[activeId]?.on ? (
+        <Text color="yellow" wrap="wrap">
+          ⏱ {timers[activeId]?.text}
+        </Text>
+      ) : null}
+
+      {showHelp ? (
+        <HelpPanel width={rootWidth} minHeight={logLines} />
+      ) : inBattle && battleView ? (
+        <Box flexDirection={wide ? 'row' : 'column'}>
+          <BattleBoard
+            view={battleView}
+            actions={actions}
+            cursor={curCursor}
+            result={ended}
+            armed={armed}
+            width={boardW}
+          />
+          <Panel
+            title="REGISTRO"
+            width={wide ? undefined : boardW}
+            flexGrow={wide ? 1 : undefined}
+            minHeight={wide ? logLines : logRows}
           >
-            <BattleBoard
-              view={battleView}
-              actions={actions}
-              cursor={curCursor}
-              result={ended}
-              timer={timers[activeId]}
-            />
-          </Box>
-          <Box
-            flexDirection="column"
-            borderStyle="round"
-            borderColor="gray"
-            paddingX={1}
-            flexGrow={1}
-            minHeight={logLines}
-          >
-            <Text bold dimColor>
-              REGISTRO
-            </Text>
-            {(battleLogs[activeId] ?? []).slice(-logLines).map((l, i) => (
+            {(battleLogs[activeId] ?? []).slice(-logRows).map((l, i) => (
               <Text key={i} wrap="truncate-end">
                 {l}
               </Text>
             ))}
-          </Box>
+          </Panel>
         </Box>
       ) : activeId === GLOBAL_ROOM ? (
         <Box
@@ -723,11 +764,17 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       </Box>
 
       <Text dimColor>
-        {mode === 'input'
-          ? 'Enter enviar · Tab volver · ←→ sala · Ctrl+W cerrar · Ctrl+C salir'
-          : inBattle
-            ? '↑↓ elegir · Enter · Tab chat · Ctrl+T timer · Ctrl+W cerrar · ←→ sala'
-            : '↑↓ elegir · Enter buscar · Tab escribir · ←→ sala · Ctrl+C salir'}
+        {showHelp
+          ? '? / Esc cerrar ayuda'
+          : mode === 'input'
+            ? 'Enter enviar · Tab volver · ←→ sala · Ctrl+W cerrar · Ctrl+C salir'
+            : inBattle
+              ? `↑↓ elegir · Enter${
+                  battleView && battleView.gimmicks.length > 0
+                    ? ' · ' + battleView.gimmicks.map((g) => g.key).join('/') + ' mecánica'
+                    : ''
+                } · Ctrl+T timer · ? ayuda`
+              : '↑↓ elegir · Enter buscar · Tab escribir · ←→ sala · ? ayuda'}
       </Text>
     </Box>
   );
