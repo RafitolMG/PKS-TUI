@@ -1,22 +1,58 @@
-import { login } from '@pkmn/login';
+import { login, upkeep } from '@pkmn/login';
+import type { Action } from '@pkmn/login';
 
-// Pide un "assertion" al servidor de login de Showdown para un usuario
-// registrado, a partir del challstr recibido al conectar. Devuelve undefined
-// si las credenciales no son válidas.
-export async function getAssertion(
+function toHeaders(action: Action): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const [k, v] of Object.entries(action.headers)) {
+    // fetch calcula Content-Length; enviarlo a mano rompe la petición
+    if (k.toLowerCase() === 'content-length') continue;
+    headers[k] = String(v);
+  }
+  return headers;
+}
+
+function extractSid(res: Response): string | undefined {
+  const cookies: string[] =
+    typeof (res.headers as { getSetCookie?: () => string[] }).getSetCookie === 'function'
+      ? (res.headers as { getSetCookie: () => string[] }).getSetCookie()
+      : [res.headers.get('set-cookie') ?? ''];
+  for (const c of cookies) {
+    const m = /sid=([^;]+)/.exec(c);
+    if (m) return m[1];
+  }
+  return undefined;
+}
+
+// Login con contraseña: devuelve el assertion (para /trn) y el sid (cookie de
+// sesión, que persistimos para poder renovar sin volver a pedir la contraseña).
+export async function passwordLogin(
   challstr: string,
   username: string,
   password: string,
-): Promise<string | undefined> {
+): Promise<{ assertion?: string; sid?: string }> {
   const action = login({ username, challstr, password });
-  const headers: Record<string, string> = {};
-  for (const [k, v] of Object.entries(action.headers)) headers[k] = String(v);
+  const res = await fetch(action.url, {
+    method: action.method,
+    headers: toHeaders(action),
+    body: action.data,
+  });
+  const assertion = action.onResponse(await res.text());
+  return { assertion, sid: extractSid(res) };
+}
 
+// Renueva la sesión usando la cookie sid (sin contraseña).
+export async function sessionUpkeep(
+  challstr: string,
+  username: string,
+  sid: string,
+): Promise<string | undefined> {
+  const action = upkeep({ username, challstr });
+  const headers = toHeaders(action);
+  headers['Cookie'] = `sid=${sid}`;
   const res = await fetch(action.url, {
     method: action.method,
     headers,
-    body: action.method === 'POST' ? action.data : undefined,
+    body: action.data,
   });
-  const text = await res.text();
-  return action.onResponse(text);
+  return action.onResponse(await res.text());
 }

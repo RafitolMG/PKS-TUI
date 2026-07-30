@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
-import { getAssertion } from './login';
+import { passwordLogin as apiLogin, sessionUpkeep as apiUpkeep } from './login';
+import type { Session } from './session';
 
 export type ConnectionStatus =
   | 'idle'
@@ -14,6 +15,7 @@ export interface ConnectionOptions {
   username: string;
   autojoin: string[];
   password?: string;
+  session?: Session;
 }
 
 const MAX_BACKOFF = 30_000;
@@ -25,10 +27,13 @@ export class ShowdownConnection extends EventEmitter {
   private attempts = 0;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
   private name: string;
+  private challstr = '';
+  private session?: Session;
 
   constructor(private readonly opts: ConnectionOptions) {
     super();
     this.name = opts.username;
+    this.session = opts.session;
   }
 
   connect(): void {
@@ -98,15 +103,48 @@ export class ShowdownConnection extends EventEmitter {
     }
   }
 
-  private async loginWithPassword(challstr: string): Promise<void> {
+  // Autenticación al recibir el challstr: sesión guardada (upkeep) >
+  // contraseña (login) > invitado (assertion vacío, servidores --no-security).
+  private authenticate(): void {
+    if (this.session) {
+      void this.upkeep(this.session);
+    } else if (this.opts.password) {
+      void this.passwordLogin(this.opts.username, this.opts.password);
+    } else {
+      this.send(`/trn ${this.name},0,`);
+    }
+  }
+
+  private async upkeep(session: Session): Promise<void> {
     try {
-      const assertion = await getAssertion(
-        challstr,
-        this.opts.username,
-        this.opts.password!,
+      const assertion = await apiUpkeep(
+        this.challstr,
+        session.username,
+        session.sid,
       );
       if (assertion) {
-        this.send(`/trn ${this.opts.username},0,${assertion}`);
+        this.name = session.username;
+        this.send(`/trn ${session.username},0,${assertion}`);
+      } else {
+        this.session = undefined;
+        this.emit('loggedout');
+      }
+    } catch {
+      this.session = undefined;
+      this.emit('loggedout');
+    }
+  }
+
+  private async passwordLogin(username: string, password: string): Promise<void> {
+    try {
+      const { assertion, sid } = await apiLogin(this.challstr, username, password);
+      if (assertion) {
+        this.name = username;
+        this.send(`/trn ${username},0,${assertion}`);
+        if (sid) {
+          this.session = { username, sid };
+          this.emit('session', this.session);
+        }
       } else {
         this.emit(
           'error',
@@ -118,21 +156,35 @@ export class ShowdownConnection extends EventEmitter {
     }
   }
 
+  /** Inicia sesión con un usuario registrado mientras ya estás conectado. */
+  login(username: string, password: string): void {
+    if (!this.challstr) {
+      this.emit('error', new Error('Aún no listo para iniciar sesión'));
+      return;
+    }
+    void this.passwordLogin(username, password);
+  }
+
+  /** Cierra la sesión y vuelve a invitado. */
+  logout(): void {
+    this.session = undefined;
+    this.send('/logout');
+    this.emit('loggedout');
+  }
+
   private handleLine(line: string): void {
     if (line.startsWith('|challstr|')) {
-      const challstr = line.slice('|challstr|'.length);
-      if (this.opts.password) {
-        // usuario registrado: pedimos un assertion al servidor de login
-        void this.loginWithPassword(challstr);
-      } else {
-        // invitado en servidores --no-security (assertion vacío)
-        this.send(`/trn ${this.name},0,`);
-      }
+      this.challstr = line.slice('|challstr|'.length);
+      this.authenticate();
       return;
     }
 
-    // sin contraseña: si el nombre está pillado, probamos otro sufijo
-    if (line.startsWith('|nametaken|') && !this.opts.password) {
+    // invitado: si el nombre está pillado, probamos otro sufijo
+    if (
+      line.startsWith('|nametaken|') &&
+      !this.opts.password &&
+      !this.session
+    ) {
       this.name = `${this.opts.username}${Math.floor(Math.random() * 1000)}`;
       this.send(`/trn ${this.name},0,`);
       return;

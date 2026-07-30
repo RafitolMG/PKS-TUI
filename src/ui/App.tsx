@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Box, Text, useApp, useInput, useStdout } from 'ink';
 import type { Battle } from '@pkmn/client';
 import type { ConnectionStatus, ShowdownConnection } from '../net/connection';
+import { clearSession, loadSession, saveSession, type Session } from '../net/session';
 import { parseLine, routeOf, type ParsedMessage } from '../protocol/message';
 import {
   buildActions,
@@ -89,6 +90,7 @@ function buildHomeItems(
   expanded: Set<string>,
   challenges: Record<string, string>,
   challengeTo: string | null,
+  account: string | null,
 ): Action[] {
   const items: Action[] = [];
 
@@ -116,6 +118,23 @@ function buildHomeItems(
   };
 
   if (!challengeTo) {
+    items.push(
+      account
+        ? {
+            kind: 'logout',
+            name: `Cerrar sesión (${account})`,
+            detail: '',
+            command: 'logout:',
+            disabled: false,
+          }
+        : {
+            kind: 'login',
+            name: 'Iniciar sesión',
+            detail: '',
+            command: 'login:',
+            disabled: false,
+          },
+    );
     items.push({
       kind: 'challenge',
       name: '＋ Retar a un usuario…',
@@ -210,7 +229,13 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [challenges, setChallenges] = useState<Record<string, string>>({});
   const [challengeTo, setChallengeTo] = useState<string | null>(null);
-  const [inputPurpose, setInputPurpose] = useState<'command' | 'challenge'>('command');
+  const [inputPurpose, setInputPurpose] = useState<
+    'command' | 'challenge' | 'login-user' | 'login-pass'
+  >('command');
+  const [account, setAccount] = useState<string | null>(
+    loadSession()?.username ?? null,
+  );
+  const [pendingUser, setPendingUser] = useState('');
   const [lastError, setLastError] = useState('');
   const battles = useRef<Map<string, BattleEntry>>(new Map());
   const usernameRef = useRef('');
@@ -222,7 +247,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     inBattle && battleView && !battleView.waiting && !ended
       ? buildActions(battleView)
       : activeId === GLOBAL_ROOM
-        ? buildHomeItems(formats, searching, expanded, challenges, challengeTo)
+        ? buildHomeItems(formats, searching, expanded, challenges, challengeTo, account)
         : [];
   const curCursor = effectiveCursor(actions, cursor);
   const rootWidth = inBattle ? Math.min(cols, 96) : Math.min(cols, 64);
@@ -329,6 +354,26 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           setMode('nav');
           return;
         }
+        if (inputPurpose === 'login-user') {
+          const user = buffer.trim();
+          setBuffer('');
+          if (user) {
+            setPendingUser(user);
+            setInputPurpose('login-pass');
+          } else {
+            setInputPurpose('command');
+            setMode('nav');
+          }
+          return;
+        }
+        if (inputPurpose === 'login-pass') {
+          const pass = buffer;
+          setBuffer('');
+          setInputPurpose('command');
+          setMode('nav');
+          if (pass) connection.login(pendingUser, pass);
+          return;
+        }
         submit(buffer);
         setBuffer('');
         if (isNavRoom(activeId)) setMode('nav');
@@ -369,6 +414,18 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         setInputPurpose('challenge');
         setMode('input');
         setBuffer('');
+        return;
+      }
+      if (a.kind === 'login') {
+        setInputPurpose('login-user');
+        setMode('input');
+        setBuffer('');
+        return;
+      }
+      if (a.kind === 'logout') {
+        connection.logout();
+        clearSession();
+        setAccount(null);
         return;
       }
       if (inBattle && (a.kind === 'move' || a.kind === 'switch')) {
@@ -524,16 +581,29 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       }
     };
     const onError = (err: Error) => setLastError(err.message);
+    const onSession = (s: Session) => {
+      saveSession(s);
+      setAccount(s.username);
+      setLastError('');
+    };
+    const onLoggedOut = () => {
+      clearSession();
+      setAccount(null);
+    };
 
     connection.on('status', onStatus);
     connection.on('line', onLine);
     connection.on('error', onError);
+    connection.on('session', onSession);
+    connection.on('loggedout', onLoggedOut);
     connection.connect();
 
     return () => {
       connection.off('status', onStatus);
       connection.off('line', onLine);
       connection.off('error', onError);
+      connection.off('session', onSession);
+      connection.off('loggedout', onLoggedOut);
       connection.close();
     };
   }, [connection]);
@@ -632,10 +702,18 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         {mode === 'input' ? (
           <>
             <Text color="cyan">
-              {inputPurpose === 'challenge' ? 'Retar a: ' : '❯ '}
+              {inputPurpose === 'challenge'
+                ? 'Retar a: '
+                : inputPurpose === 'login-user'
+                  ? 'Usuario: '
+                  : inputPurpose === 'login-pass'
+                    ? 'Contraseña: '
+                    : '❯ '}
             </Text>
             <Box flexGrow={1}>
-              <Text wrap="truncate-start">{buffer}</Text>
+              <Text wrap="truncate-start">
+                {inputPurpose === 'login-pass' ? '*'.repeat(buffer.length) : buffer}
+              </Text>
             </Box>
             <Text color="cyan">▏</Text>
           </>

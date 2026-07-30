@@ -1,16 +1,16 @@
 # PKS-TUI
 
-Una TUI (interfaz de terminal) para **Pokémon Showdown**, escrita en TypeScript
-con [Ink](https://github.com/vadimdemedes/ink) y el ecosistema
+Una TUI (interfaz de terminal) para **Pokémon Showdown**, en TypeScript con
+[Ink](https://github.com/vadimdemedes/ink) y el ecosistema
 [`@pkmn`](https://github.com/pkmn).
 
-> Estado actual: **Fases 1–2**. El esqueleto arranca, se conecta a un servidor
-> de Showdown por WebSocket y muestra en pantalla los mensajes que llegan.
+Conecta al servidor oficial: buscar partida, retar/aceptar retos, y jugar con
+un tablero (vida, velocidad, boosts, hazards, clima, equipos revelados…) y un
+registro de batalla legible. La interfaz se adapta al tamaño del terminal.
 
 ## Requisitos
 
-- **Node.js ≥ 20** (compruébalo con `node -v`).
-- Un servidor de Pokémon Showdown al que conectarse (ver más abajo).
+- **Node.js ≥ 20** (`node -v`).
 
 ## Instalación
 
@@ -18,42 +18,53 @@ con [Ink](https://github.com/vadimdemedes/ink) y el ecosistema
 npm install
 ```
 
-## Arrancar un servidor de Showdown en local (recomendado para desarrollar)
-
-Con `--no-security` te saltas todo el login: te conectas como invitado sin
-cuentas ni contraseñas.
-
-```bash
-git clone https://github.com/smogon/pokemon-showdown
-cd pokemon-showdown
-npm install
-./pokemon-showdown start --no-security
-```
-
-Por defecto queda escuchando en `ws://localhost:8000/showdown/websocket`, que es
-justo a donde apunta esta app.
-
-## Ejecutar la TUI
-
-En otra terminal, dentro de este proyecto:
+## Ejecutar
 
 ```bash
 npm run dev
 ```
 
-Deberías ver la cabecera pasar a **● conectado** y el panel llenarse con los
-mensajes del servidor. Pulsa **`q`** para salir.
+Por defecto se conecta al **servidor oficial** (`wss://sim3.psim.us`). Entras
+como invitado; desde la pantalla de inicio puedes **Iniciar sesión** con tu
+cuenta (usuario + contraseña). La sesión se guarda en
+`~/.config/pks-tui/session.json`, se renueva sola al reabrir, y puedes **Cerrar
+sesión** desde la misma pantalla.
 
-### Configuración (variables de entorno)
+Controles: **↑↓** elegir · **Enter** aceptar · **Tab** escribir · **←→** cambiar
+de sala · **Ctrl+W** cerrar sala · **Ctrl+C** salir. En batalla, **Ctrl+T** para
+el timer.
 
-| Variable         | Por defecto                              | Para qué                 |
-| ---------------- | ---------------------------------------- | ------------------------ |
-| `PKS_SERVER_URL` | `ws://localhost:8000/showdown/websocket` | A qué servidor conectar  |
-| `PKS_USERNAME`   | `PKS<aleatorio>`                         | Nombre de usuario (/trn) |
+### Probar el login sin la TUI
 
 ```bash
-PKS_USERNAME=Rafa npm run dev
+PS_USERNAME=usuario PS_PASSWORD=contraseña npm run login-test
 ```
+
+### Desarrollo con un servidor local
+
+Con `--no-security` te saltas el login (invitado):
+
+```bash
+git clone https://github.com/smogon/pokemon-showdown
+cd pokemon-showdown && npm install
+./pokemon-showdown start --no-security
+```
+
+Y en el proyecto, apuntando al local:
+
+```bash
+npm run dev:local   # = PKS_SERVER_URL=ws://localhost:8000/showdown/websocket
+npm run spar        # bot de sparring para tener rival (local)
+```
+
+### Variables de entorno
+
+| Variable         | Por defecto                             | Para qué                     |
+| ---------------- | --------------------------------------- | ---------------------------- |
+| `PKS_SERVER_URL` | `wss://sim3.psim.us/showdown/websocket` | A qué servidor conectar      |
+| `PKS_USERNAME`   | `PKS<aleatorio>`                        | Nombre de invitado           |
+| `PKS_PASSWORD`   | —                                       | Login automático al arrancar |
+| `PKS_AUTOJOIN`   | `lobby`                                 | Salas a las que unirse       |
 
 ## Estructura
 

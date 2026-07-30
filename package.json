@@ -10,6 +10,7 @@
   },
   "scripts": {
     "dev": "tsx src/index.tsx",
+    "dev:local": "PKS_SERVER_URL=ws://localhost:8000/showdown/websocket tsx src/index.tsx",
     "watch": "tsx watch src/index.tsx",
     "spar": "tsx scripts/spar.ts",
     "login-test": "tsx scripts/login-test.ts",

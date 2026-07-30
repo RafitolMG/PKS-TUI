@@ -56,7 +56,11 @@ export function Home({
                 </Text>
               );
             }
-            if (it.kind === 'challenge') {
+            if (
+              it.kind === 'challenge' ||
+              it.kind === 'login' ||
+              it.kind === 'logout'
+            ) {
               return (
                 <Text key={idx} color={sel ? 'cyan' : 'green'} bold={sel}>
                   {sel ? '▶ ' : '  '}
