@@ -1,5 +1,6 @@
 import { Box, Text } from 'ink';
 import type { ReactNode } from 'react';
+import { t, type Lang } from '../i18n';
 
 // Colores y símbolos de la UI. Con 16 colores de terminal hay colisiones, así
 // que el significado se distingue por el contexto: los tipos solo salen en su
@@ -102,50 +103,30 @@ export function Panel({
   );
 }
 
-// Entrada de la leyenda que se muestra en el overlay de ayuda.
-export interface LegendEntry {
-  sym: string;
-  color?: string;
-  desc: string;
-}
-
-export const LEGEND: LegendEntry[] = [
-  { sym: '▶', color: 'cyan', desc: 'opción seleccionada' },
-  { sym: '2× / 4×', color: 'greenBright', desc: 'muy eficaz contra el rival' },
-  { sym: '½× / ¼×', color: 'red', desc: 'poco eficaz' },
-  { sym: '0×', color: 'gray', desc: 'sin efecto (inmune)' },
-  { sym: '○', color: 'gray', desc: 'Pokémon del rival aún sin revelar' },
-  { sym: '▲', color: 'redBright', desc: 'peligros en el terreno (rocas, púas…)' },
-  { sym: '@', color: 'cyan', desc: 'objeto equipado' },
-  { sym: 'Tera', color: 'magenta', desc: 'teratipo disponible' },
-  { sym: '[t] [m] [d]', color: 'magentaBright', desc: 'mecánica: pulsa la tecla para armarla' },
-];
-
-const KEYS: Array<[string, string]> = [
-  ['↑↓', 'elegir opción'],
-  ['←→', 'cambiar de sala'],
-  ['Enter', 'confirmar / enviar'],
-  ['Tab', 'escribir / volver'],
-  ['Ctrl+T', 'activar/parar el timer'],
-  ['Ctrl+W', 'cerrar sala · Ctrl+C salir'],
-  ['? / Esc', 'cerrar esta ayuda'],
-];
-
 // Overlay de ayuda con la leyenda de símbolos/colores y las teclas.
-export function HelpPanel({ width, minHeight }: { width?: number; minHeight?: number }) {
+export function HelpPanel({
+  width,
+  minHeight,
+  lang,
+}: {
+  width?: number;
+  minHeight?: number;
+  lang: Lang;
+}) {
+  const L = t(lang);
   return (
-    <Panel title="AYUDA" width={width} minHeight={minHeight}>
-      <Text dimColor>Símbolos y colores</Text>
-      {LEGEND.map((e) => (
+    <Panel title={L.helpTitle} width={width} minHeight={minHeight}>
+      <Text dimColor>{L.helpSymbols}</Text>
+      {L.legend.map((e) => (
         <Text key={e.desc}>
           <Text color={e.color}>{e.sym.padEnd(12)}</Text>
           <Text dimColor>{e.desc}</Text>
         </Text>
       ))}
       <Box marginTop={1}>
-        <Text dimColor>Teclas</Text>
+        <Text dimColor>{L.helpKeys}</Text>
       </Box>
-      {KEYS.map(([k, d]) => (
+      {L.keys.map(([k, d]) => (
         <Text key={k}>
           <Text color="cyan">{k.padEnd(12)}</Text>
           <Text dimColor>{d}</Text>

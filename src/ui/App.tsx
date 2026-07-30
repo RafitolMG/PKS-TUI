@@ -17,11 +17,14 @@ import {
   type BattleView,
 } from '../battle/battle';
 import type { LogFormatter } from '@pkmn/view';
+import { styleLogLine } from '../battle/logstyle';
 import { BattleBoard } from './BattleBoard';
 import { ChatLog } from './ChatLog';
 import { Home } from './Home';
 import { HelpPanel, Panel } from './theme';
 import { parseFormats, toID, type FormatSection } from '../protocol/formats';
+import { t, type Dict, type Lang } from '../i18n';
+import { loadLang, saveLang } from '../settings';
 
 const MAX_PER_ROOM = 500;
 const GLOBAL_ROOM = 'global';
@@ -44,21 +47,32 @@ interface BattleResult {
   winner: string;
 }
 
-const STATUS_BADGE: Record<ConnectionStatus, { text: string; color: string }> = {
-  idle: { text: '○ inactivo', color: 'gray' },
-  connecting: { text: '◌ conectando…', color: 'yellow' },
-  connected: { text: '● conectado', color: 'green' },
-  closed: { text: '○ cerrado', color: 'gray' },
-  error: { text: '✕ error', color: 'red' },
+const STATUS_COLOR: Record<ConnectionStatus, string> = {
+  idle: 'gray',
+  connecting: 'yellow',
+  connected: 'green',
+  closed: 'gray',
+  error: 'red',
 };
+
+function statusBadge(status: ConnectionStatus, L: Dict): { text: string; color: string } {
+  const text = {
+    idle: L.stIdle,
+    connecting: L.stConnecting,
+    connected: L.stConnected,
+    closed: L.stClosed,
+    error: L.stError,
+  }[status];
+  return { text, color: STATUS_COLOR[status] };
+}
 
 // Salas donde se navega con flechas (global y batallas); el resto son de chat.
 function isNavRoom(id: string): boolean {
   return id === GLOBAL_ROOM || id.startsWith('battle-');
 }
 
-function tabLabel(id: string): string {
-  if (id.startsWith('battle-')) return '⚔ ' + (id.split('-')[1] ?? 'batalla');
+function tabLabel(id: string, L: Dict): string {
+  if (id.startsWith('battle-')) return '⚔ ' + (id.split('-')[1] ?? L.battleTab);
   return id;
 }
 
@@ -93,7 +107,9 @@ function buildHomeItems(
   challenges: Record<string, string>,
   challengeTo: string | null,
   account: string | null,
+  lang: Lang,
 ): Action[] {
+  const L = t(lang);
   const items: Action[] = [];
 
   const searchItem = (
@@ -104,7 +120,7 @@ function buildHomeItems(
       return {
         kind: 'search',
         name: label,
-        detail: 'retar',
+        detail: L.detChallenge,
         command: `/challenge ${challengeTo}, ${f.id}`,
         disabled: false,
       };
@@ -113,25 +129,32 @@ function buildHomeItems(
     return {
       kind: 'search',
       name: label,
-      detail: active ? 'buscando…' : '',
+      detail: active ? L.detSearching : '',
       command: active ? `/cancelsearch ${f.id}` : `/search ${f.id}`,
       disabled: false,
     };
   };
 
   if (!challengeTo) {
+    items.push({
+      kind: 'lang',
+      name: L.langToggle,
+      detail: '',
+      command: 'lang:',
+      disabled: false,
+    });
     items.push(
       account
         ? {
             kind: 'logout',
-            name: `Cerrar sesión (${account})`,
+            name: L.logout(account),
             detail: '',
             command: 'logout:',
             disabled: false,
           }
         : {
             kind: 'login',
-            name: 'Iniciar sesión',
+            name: L.login,
             detail: '',
             command: 'login:',
             disabled: false,
@@ -139,7 +162,7 @@ function buildHomeItems(
     );
     items.push({
       kind: 'challenge',
-      name: '＋ Retar a un usuario…',
+      name: L.challengeUser,
       detail: '',
       command: 'challenge:',
       disabled: false,
@@ -147,7 +170,7 @@ function buildHomeItems(
     for (const [user, format] of Object.entries(challenges)) {
       items.push({
         kind: 'search',
-        name: `Aceptar reto de ${user}`,
+        name: L.acceptChallenge(user),
         detail: format,
         command: `/accept ${user}`,
         disabled: false,
@@ -157,7 +180,7 @@ function buildHomeItems(
 
   const quick = sections.flatMap((s) => s.formats).filter((f) => f.quickSearch);
   if (quick.length > 0) {
-    items.push({ kind: 'toggle', name: '★ Partida rápida', detail: '', command: '', disabled: true });
+    items.push({ kind: 'toggle', name: L.quickMatch, detail: '', command: '', disabled: true });
     for (const f of quick) items.push(searchItem(f, f.fullName));
   }
 
@@ -178,7 +201,7 @@ function buildHomeItems(
           items.push({
             kind: 'search',
             name: f.name,
-            detail: f.needsTeam ? 'equipo' : 'reto',
+            detail: f.needsTeam ? L.detNeedTeam : L.detNeedChallenge,
             command: '',
             disabled: true,
           });
@@ -242,24 +265,30 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   // Mecánica armada (tera/mega/dynamax) que se aplicará al próximo movimiento.
   const [armed, setArmed] = useState<string | null>(null);
   const [showHelp, setShowHelp] = useState(false);
+  const [lang, setLang] = useState<Lang>(loadLang());
+  const L = t(lang);
   const battles = useRef<Map<string, BattleEntry>>(new Map());
   const usernameRef = useRef('');
+  // El handler de mensajes se registra una vez; el idioma se lee por ref.
+  const langRef = useRef(lang);
+  langRef.current = lang;
 
   const battleView = battleViews[activeId];
   const ended = battleResults[activeId];
   const inBattle = activeId.startsWith('battle-') && !!battleView;
   const actions =
     inBattle && battleView && !battleView.waiting && !ended
-      ? buildActions(battleView)
+      ? buildActions(battleView, lang)
       : activeId === GLOBAL_ROOM
-        ? buildHomeItems(formats, searching, expanded, challenges, challengeTo, account)
+        ? buildHomeItems(formats, searching, expanded, challenges, challengeTo, account, lang)
         : [];
   const curCursor = effectiveCursor(actions, cursor);
   const rootWidth = inBattle ? Math.min(cols, 120) : Math.min(cols, 64);
   const logLines = Math.max(8, rows - 10);
   // Registro adaptable: al lado del tablero si hay sitio, debajo si es estrecha.
-  const BOARD_W = 40;
-  const wide = cols >= BOARD_W + 46;
+  // Ancho suficiente para que quepan los datos del movimiento sin recortarse.
+  const BOARD_W = 52;
+  const wide = cols >= BOARD_W + 40;
   const boardW = wide ? BOARD_W : rootWidth;
   const logRows = wide ? logLines : Math.max(5, rows - 32);
 
@@ -339,9 +368,10 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       exit();
       return;
     }
-    // Con la ayuda abierta solo se puede cerrar (o salir con Ctrl+C, ya tratado).
+    // Con la ayuda abierta, cualquier tecla la cierra (salvo Ctrl+C): así no
+    // dependemos de cómo cada terminal codifique Escape.
     if (showHelp) {
-      if (ch === '?' || key.escape) setShowHelp(false);
+      setShowHelp(false);
       return;
     }
     if (key.ctrl && ch === 'w') {
@@ -430,6 +460,14 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     if (key.return) {
       const a = actions[curCursor];
       if (!a || a.disabled) return;
+      if (a.kind === 'lang') {
+        setLang((cur) => {
+          const next: Lang = cur === 'es' ? 'en' : 'es';
+          saveLang(next);
+          return next;
+        });
+        return;
+      }
       if (a.kind === 'toggle') {
         const name = a.command.slice('toggle:'.length);
         setExpanded((prev) => {
@@ -614,7 +652,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             // líneas de la sala que no son de batalla
           }
         }
-        const view = snapshot(entry.battle, entry.myId, entry.request);
+        const view = snapshot(entry.battle, entry.myId, entry.request, langRef.current);
         setBattleViews((prev) => ({ ...prev, [id]: view }));
         setBattleLogs((prev) => ({ ...prev, [id]: entry.log.slice() }));
       }
@@ -648,7 +686,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   }, [connection]);
 
   const messages = rooms.messages[activeId] ?? [];
-  const badge = STATUS_BADGE[status];
+  const badge = statusBadge(status, L);
 
   return (
     <Box flexDirection="column" width={rootWidth}>
@@ -668,7 +706,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
               bold={id === activeId}
             >
               {' '}
-              {tabLabel(id)}
+              {tabLabel(id, L)}
               {' '}
             </Text>
           </Box>
@@ -686,7 +724,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       ) : null}
 
       {showHelp ? (
-        <HelpPanel width={rootWidth} minHeight={logLines} />
+        <HelpPanel width={rootWidth} minHeight={logLines} lang={lang} />
       ) : inBattle && battleView ? (
         <Box flexDirection={wide ? 'row' : 'column'}>
           <BattleBoard
@@ -696,18 +734,22 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             result={ended}
             armed={armed}
             width={boardW}
+            lang={lang}
           />
           <Panel
-            title="REGISTRO"
+            title={L.logTitle}
             width={wide ? undefined : boardW}
             flexGrow={wide ? 1 : undefined}
             minHeight={wide ? logLines : logRows}
           >
-            {(battleLogs[activeId] ?? []).slice(-logRows).map((l, i) => (
-              <Text key={i} wrap="truncate-end">
-                {l}
-              </Text>
-            ))}
+            {(battleLogs[activeId] ?? []).slice(-logRows).map((l, i) => {
+              const s = styleLogLine(l, lang);
+              return (
+                <Text key={i} wrap="truncate-end" color={s.color} bold={s.bold} dimColor={s.dim}>
+                  {s.text}
+                </Text>
+              );
+            })}
           </Panel>
         </Box>
       ) : activeId === GLOBAL_ROOM ? (
@@ -725,6 +767,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             searching={searching}
             challengeTo={challengeTo}
             rows={logLines}
+            lang={lang}
           />
         </Box>
       ) : (
@@ -744,11 +787,11 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           <>
             <Text color="cyan">
               {inputPurpose === 'challenge'
-                ? 'Retar a: '
+                ? L.promptChallenge
                 : inputPurpose === 'login-user'
-                  ? 'Usuario: '
+                  ? L.promptUser
                   : inputPurpose === 'login-pass'
-                    ? 'Contraseña: '
+                    ? L.promptPass
                     : '❯ '}
             </Text>
             <Box flexGrow={1}>
@@ -759,22 +802,22 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             <Text color="cyan">▏</Text>
           </>
         ) : (
-          <Text dimColor>❯ (Tab para escribir)</Text>
+          <Text dimColor>{L.inputHintType}</Text>
         )}
       </Box>
 
       <Text dimColor>
         {showHelp
-          ? '? / Esc cerrar ayuda'
+          ? L.footHelp
           : mode === 'input'
-            ? 'Enter enviar · Tab volver · ←→ sala · Ctrl+W cerrar · Ctrl+C salir'
+            ? L.footInput
             : inBattle
-              ? `↑↓ elegir · Enter${
+              ? L.footBattle(
                   battleView && battleView.gimmicks.length > 0
-                    ? ' · ' + battleView.gimmicks.map((g) => g.key).join('/') + ' mecánica'
-                    : ''
-                } · Ctrl+T timer · ? ayuda`
-              : '↑↓ elegir · Enter buscar · Tab escribir · ←→ sala · ? ayuda'}
+                    ? battleView.gimmicks.map((g) => g.key).join('/')
+                    : null,
+                )
+              : L.footNav}
       </Text>
     </Box>
   );

@@ -1,0 +1,267 @@
+// Catálogo de traducciones de la interfaz (español e inglés): los componentes
+// leen su idioma con t(lang). El registro de batalla se traduce en logstyle.ts.
+
+export type Lang = 'es' | 'en';
+export const LANGS: Lang[] = ['es', 'en'];
+
+export interface LegendRow {
+  sym: string;
+  color?: string;
+  desc: string;
+}
+
+export interface Dict {
+  // Estado de conexión
+  stIdle: string;
+  stConnecting: string;
+  stConnected: string;
+  stClosed: string;
+  stError: string;
+  battleTab: string;
+
+  // Pantalla de inicio
+  connectedAs: string;
+  challengePre: string;
+  challengePost: string;
+  searching: (list: string) => string;
+  homeHint: string;
+  loading: string;
+  moreOptions: string;
+
+  // Ítems del menú de inicio
+  login: string;
+  logout: (account: string) => string;
+  challengeUser: string;
+  acceptChallenge: (user: string) => string;
+  quickMatch: string;
+  langToggle: string;
+  detChallenge: string;
+  detSearching: string;
+  detNeedChallenge: string;
+  detNeedTeam: string;
+
+  // Entrada y pies de página
+  promptChallenge: string;
+  promptUser: string;
+  promptPass: string;
+  inputHintType: string;
+  footHelp: string;
+  footInput: string;
+  footBattle: (mechKeys: string | null) => string;
+  footNav: string;
+
+  // Tablero de batalla
+  foeTitle: string;
+  youTitle: string;
+  actionsTitle: string;
+  resultTitle: string;
+  logTitle: string;
+  turn: string;
+  fainted: string;
+  spd: string;
+  waiting: string;
+  teamPreview: string;
+  mustSwitch: string;
+  doubles: string;
+  gimmick: string;
+  switchSep: string;
+  cantSwitch: string;
+  pow: string;
+  acc: string;
+  prio: string;
+  won: string;
+  lost: string;
+  tie: string;
+  winner: (name: string) => string;
+  closeBanner: string;
+  startDefault: string;
+
+  // Ayuda
+  helpTitle: string;
+  helpSymbols: string;
+  helpKeys: string;
+  legend: LegendRow[];
+  keys: Array<[string, string]>;
+}
+
+const es: Dict = {
+  stIdle: '○ inactivo',
+  stConnecting: '◌ conectando…',
+  stConnected: '● conectado',
+  stClosed: '○ cerrado',
+  stError: '✕ error',
+  battleTab: 'batalla',
+
+  connectedAs: 'Conectado como ',
+  challengePre: 'Retando a ',
+  challengePost: ' · elige modo · Esc cancela',
+  searching: (list) => `Buscando: ${list} · Enter cancela`,
+  homeHint: 'Enter despliega una categoría o busca partida',
+  loading: 'Cargando…',
+  moreOptions: 'más opciones',
+
+  login: 'Iniciar sesión',
+  logout: (account) => `Cerrar sesión (${account})`,
+  challengeUser: '＋ Retar a un usuario…',
+  acceptChallenge: (user) => `Aceptar reto de ${user}`,
+  quickMatch: '★ Partida rápida',
+  langToggle: '🌐 Idioma: Español ⇄ English',
+  detChallenge: 'retar',
+  detSearching: 'buscando…',
+  detNeedChallenge: 'reto',
+  detNeedTeam: 'equipo',
+
+  promptChallenge: 'Retar a: ',
+  promptUser: 'Usuario: ',
+  promptPass: 'Contraseña: ',
+  inputHintType: '❯ (Tab para escribir)',
+  footHelp: 'cualquier tecla cierra la ayuda',
+  footInput: 'Enter enviar · Tab volver · ←→ sala · Ctrl+W cerrar · Ctrl+C salir',
+  footBattle: (mechKeys) =>
+    `↑↓ elegir · Enter${mechKeys ? ` · ${mechKeys} mecánica` : ''} · Ctrl+T timer · ? ayuda`,
+  footNav: '↑↓ elegir · Enter buscar · Tab escribir · ←→ sala · ? ayuda',
+
+  foeTitle: 'RIVAL',
+  youTitle: 'TÚ',
+  actionsTitle: 'ACCIONES',
+  resultTitle: 'RESULTADO',
+  logTitle: 'REGISTRO',
+  turn: 'turno',
+  fainted: 'debilitado',
+  spd: 'Vel',
+  waiting: 'Esperando al rival…',
+  teamPreview: 'Vista previa de equipo',
+  mustSwitch: '¡Debes cambiar!',
+  doubles: '(dobles: soporte limitado)',
+  gimmick: 'mecánica',
+  switchSep: '── cambiar ──',
+  cantSwitch: '(no puedes cambiar)',
+  pow: 'Pot',
+  acc: 'Prec',
+  prio: 'Prio',
+  won: '★ GANASTE',
+  lost: '✕ PERDISTE',
+  tie: '= EMPATE',
+  winner: (name) => `Ganó ${name}`,
+  closeBanner: 'Ctrl+W para cerrar',
+  startDefault: 'Empezar (orden por defecto)',
+
+  helpTitle: 'AYUDA',
+  helpSymbols: 'Símbolos y colores',
+  helpKeys: 'Teclas',
+  legend: [
+    { sym: '▶', color: 'cyan', desc: 'opción seleccionada' },
+    { sym: '2× / 4×', color: 'greenBright', desc: 'muy eficaz contra el rival' },
+    { sym: '½× / ¼×', color: 'red', desc: 'poco eficaz' },
+    { sym: '0×', color: 'gray', desc: 'sin efecto (inmune)' },
+    { sym: '○', color: 'gray', desc: 'Pokémon del rival aún sin revelar' },
+    { sym: 'Pokémon', color: 'gray', desc: 'de tu equipo, ya visto por el rival (atenuado)' },
+    { sym: '▲', color: 'redBright', desc: 'peligros en el terreno (rocas, púas…)' },
+    { sym: '@', color: 'cyan', desc: 'objeto equipado' },
+    { sym: 'Tera', color: 'magenta', desc: 'teratipo disponible' },
+    { sym: '[t] [m] [d]', color: 'magentaBright', desc: 'mecánica: pulsa la tecla para armarla' },
+  ],
+  keys: [
+    ['↑↓', 'elegir opción'],
+    ['←→', 'cambiar de sala'],
+    ['Enter', 'confirmar / enviar'],
+    ['Tab', 'escribir / volver'],
+    ['Ctrl+T', 'activar/parar el timer'],
+    ['Ctrl+W', 'cerrar sala · Ctrl+C salir'],
+    ['Esc / ?', 'cerrar (cualquier tecla)'],
+  ],
+};
+
+const en: Dict = {
+  stIdle: '○ idle',
+  stConnecting: '◌ connecting…',
+  stConnected: '● connected',
+  stClosed: '○ closed',
+  stError: '✕ error',
+  battleTab: 'battle',
+
+  connectedAs: 'Connected as ',
+  challengePre: 'Challenging ',
+  challengePost: ' · pick a mode · Esc cancels',
+  searching: (list) => `Searching: ${list} · Enter cancels`,
+  homeHint: 'Enter opens a category or searches for a match',
+  loading: 'Loading…',
+  moreOptions: 'more options',
+
+  login: 'Log in',
+  logout: (account) => `Log out (${account})`,
+  challengeUser: '＋ Challenge a user…',
+  acceptChallenge: (user) => `Accept challenge from ${user}`,
+  quickMatch: '★ Quick match',
+  langToggle: '🌐 Language: English ⇄ Español',
+  detChallenge: 'challenge',
+  detSearching: 'searching…',
+  detNeedChallenge: 'challenge',
+  detNeedTeam: 'team',
+
+  promptChallenge: 'Challenge: ',
+  promptUser: 'User: ',
+  promptPass: 'Password: ',
+  inputHintType: '❯ (Tab to type)',
+  footHelp: 'any key closes help',
+  footInput: 'Enter send · Tab back · ←→ room · Ctrl+W close · Ctrl+C quit',
+  footBattle: (mechKeys) =>
+    `↑↓ choose · Enter${mechKeys ? ` · ${mechKeys} gimmick` : ''} · Ctrl+T timer · ? help`,
+  footNav: '↑↓ choose · Enter search · Tab type · ←→ room · ? help',
+
+  foeTitle: 'FOE',
+  youTitle: 'YOU',
+  actionsTitle: 'ACTIONS',
+  resultTitle: 'RESULT',
+  logTitle: 'LOG',
+  turn: 'turn',
+  fainted: 'fainted',
+  spd: 'Spe',
+  waiting: 'Waiting for opponent…',
+  teamPreview: 'Team preview',
+  mustSwitch: 'You must switch!',
+  doubles: '(doubles: limited support)',
+  gimmick: 'gimmick',
+  switchSep: '── switch ──',
+  cantSwitch: "(can't switch)",
+  pow: 'Pow',
+  acc: 'Acc',
+  prio: 'Prio',
+  won: '★ YOU WON',
+  lost: '✕ YOU LOST',
+  tie: '= TIE',
+  winner: (name) => `${name} won`,
+  closeBanner: 'Ctrl+W to close',
+  startDefault: 'Start (default order)',
+
+  helpTitle: 'HELP',
+  helpSymbols: 'Symbols & colors',
+  helpKeys: 'Keys',
+  legend: [
+    { sym: '▶', color: 'cyan', desc: 'selected option' },
+    { sym: '2× / 4×', color: 'greenBright', desc: 'very effective against the foe' },
+    { sym: '½× / ¼×', color: 'red', desc: 'not very effective' },
+    { sym: '0×', color: 'gray', desc: 'no effect (immune)' },
+    { sym: '○', color: 'gray', desc: "foe's Pokémon not yet revealed" },
+    { sym: 'Pokémon', color: 'gray', desc: 'of your team, already seen by the foe (dimmed)' },
+    { sym: '▲', color: 'redBright', desc: 'field hazards (rocks, spikes…)' },
+    { sym: '@', color: 'cyan', desc: 'held item' },
+    { sym: 'Tera', color: 'magenta', desc: 'available tera type' },
+    { sym: '[t] [m] [d]', color: 'magentaBright', desc: 'gimmick: press the key to arm it' },
+  ],
+  keys: [
+    ['↑↓', 'choose option'],
+    ['←→', 'switch room'],
+    ['Enter', 'confirm / send'],
+    ['Tab', 'type / go back'],
+    ['Ctrl+T', 'start/stop the timer'],
+    ['Ctrl+W', 'close room · Ctrl+C quit'],
+    ['Esc / ?', 'close (any key)'],
+  ],
+};
+
+const DICTS: Record<Lang, Dict> = { es, en };
+
+export function t(lang: Lang): Dict {
+  return DICTS[lang];
+}

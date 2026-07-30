@@ -2,6 +2,7 @@ import { Battle, type Pokemon } from '@pkmn/client';
 import { Generations } from '@pkmn/data';
 import { Dex } from '@pkmn/dex';
 import { LogFormatter } from '@pkmn/view';
+import { t, type Lang } from '../i18n';
 
 const gens = new Generations(Dex);
 const gen9 = gens.get(9);
@@ -21,7 +22,6 @@ export interface MonView {
   speedRange?: { min: number; max: number };
   boosts?: string;
   tera?: string;
-  teraType?: string;
   item?: string;
   ability?: string;
   types: string[];
@@ -34,6 +34,12 @@ export interface MoveView {
   disabled: boolean;
   // Multiplicador de efectividad de tipo contra el rival (0, 0.25, 0.5, 1, 2, 4).
   effect?: number;
+  type?: string;
+  category?: string; // Físico | Especial | Estado
+  power?: number; // potencia base; ausente si es de estado o variable
+  accuracy?: number; // precisión; ausente = infalible
+  priority?: number;
+  desc?: string;
 }
 
 export interface TeamMon {
@@ -49,11 +55,14 @@ export interface TeamMon {
   item?: string;
   ability?: string;
   tera?: string;
+  types: string[];
 }
 
 export interface RevealedMon {
   name: string;
   fainted: boolean;
+  // Solo mi equipo: true si el rival ya ha visto a este Pokémon.
+  seen?: boolean;
 }
 
 interface SideView {
@@ -126,24 +135,24 @@ export function parseRequest(json: string): RequestLike | undefined {
   }
 }
 
-const BOOST_LABEL: Record<string, string> = {
-  atk: 'At',
-  def: 'Def',
-  spa: 'AtEsp',
-  spd: 'DefEsp',
-  spe: 'Vel',
-  accuracy: 'Prec',
-  evasion: 'Evas',
+const BOOST_LABEL: Record<Lang, Record<string, string>> = {
+  es: { atk: 'At', def: 'Def', spa: 'AtEsp', spd: 'DefEsp', spe: 'Vel', accuracy: 'Prec', evasion: 'Evas' },
+  en: { atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe', accuracy: 'Acc', evasion: 'Eva' },
 };
 
 const STAT_ORDER = ['atk', 'def', 'spa', 'spd', 'spe', 'accuracy', 'evasion'];
 
-function fmtBoosts(boosts: Partial<Record<string, number>>): string {
+const CATEGORY_LABEL: Record<Lang, Record<string, string>> = {
+  es: { Physical: 'Físico', Special: 'Especial', Status: 'Estado' },
+  en: { Physical: 'Physical', Special: 'Special', Status: 'Status' },
+};
+
+function fmtBoosts(boosts: Partial<Record<string, number>>, lang: Lang): string {
   const parts: string[] = [];
   for (const stat of STAT_ORDER) {
     const stage = boosts[stat];
     if (!stage) continue;
-    parts.push(`${BOOST_LABEL[stat] ?? stat} ${stage > 0 ? '+' : ''}${stage}`);
+    parts.push(`${BOOST_LABEL[lang][stat] ?? stat} ${stage > 0 ? '+' : ''}${stage}`);
   }
   return parts.join(' ');
 }
@@ -154,6 +163,11 @@ function speciesOf(details: string): string {
 
 function baseSpeed(name: string): number | undefined {
   return gen9.species.get(name)?.baseStats.spe;
+}
+
+// Tipos base de una especie (para el banquillo, donde solo tengo el nombre).
+function speciesTypes(name: string): string[] {
+  return [...(gen9.species.get(name)?.types ?? [])];
 }
 
 function moveName(id: string): string {
@@ -229,7 +243,7 @@ function parseCondition(cond: string): {
   return { hp: hp || 0, maxhp: maxhp || 0, status, fainted: false };
 }
 
-function monView(p: Pokemon | null): MonView | undefined {
+function monView(p: Pokemon | null, lang: Lang): MonView | undefined {
   if (!p) return undefined;
   return {
     name: p.speciesForme,
@@ -238,7 +252,7 @@ function monView(p: Pokemon | null): MonView | undefined {
     maxhp: p.maxhp,
     status: p.status,
     fainted: p.fainted,
-    boosts: fmtBoosts(p.boosts),
+    boosts: fmtBoosts(p.boosts, lang),
     tera: p.terastallized,
     item: itemName(p.item),
     ability: abilityName(p.ability) ?? abilityName(p.baseAbility),
@@ -246,45 +260,67 @@ function monView(p: Pokemon | null): MonView | undefined {
   };
 }
 
-const WEATHER_LABEL: Record<string, string> = {
-  Sun: 'Sol',
-  Rain: 'Lluvia',
-  Sand: 'Arena',
-  Hail: 'Granizo',
-  Snow: 'Nieve',
-  'Harsh Sunshine': 'Sol intenso',
-  'Heavy Rain': 'Diluvio',
-  'Strong Winds': 'Vientos',
+const WEATHER_LABEL: Record<Lang, Record<string, string>> = {
+  es: {
+    Sun: 'Sol',
+    Rain: 'Lluvia',
+    Sand: 'Arena',
+    Hail: 'Granizo',
+    Snow: 'Nieve',
+    'Harsh Sunshine': 'Sol intenso',
+    'Heavy Rain': 'Diluvio',
+    'Strong Winds': 'Vientos',
+  },
+  en: {
+    Sun: 'Sun',
+    Rain: 'Rain',
+    Sand: 'Sand',
+    Hail: 'Hail',
+    Snow: 'Snow',
+    'Harsh Sunshine': 'Harsh Sun',
+    'Heavy Rain': 'Heavy Rain',
+    'Strong Winds': 'Strong Winds',
+  },
 };
-const TERRAIN_LABEL: Record<string, string> = {
-  Electric: 'T. Eléctrico',
-  Grassy: 'T. Planta',
-  Psychic: 'T. Psíquico',
-  Misty: 'T. Niebla',
+const TERRAIN_LABEL: Record<Lang, Record<string, string>> = {
+  es: { Electric: 'T. Eléctrico', Grassy: 'T. Planta', Psychic: 'T. Psíquico', Misty: 'T. Niebla' },
+  en: { Electric: 'Electric', Grassy: 'Grassy', Psychic: 'Psychic', Misty: 'Misty' },
 };
-const PSEUDO_LABEL: Record<string, string> = {
-  trickroom: 'Espacio Raro',
-  gravity: 'Gravedad',
-  magicroom: 'Zona Mágica',
-  wonderroom: 'Zona Extraña',
+const PSEUDO_LABEL: Record<Lang, Record<string, string>> = {
+  es: { trickroom: 'Espacio Raro', gravity: 'Gravedad', magicroom: 'Zona Mágica', wonderroom: 'Zona Extraña' },
+  en: { trickroom: 'Trick Room', gravity: 'Gravity', magicroom: 'Magic Room', wonderroom: 'Wonder Room' },
 };
-const COND_LABEL: Record<string, string> = {
-  stealthrock: 'Roca',
-  spikes: 'Púas',
-  toxicspikes: 'P.Tóxicas',
-  stickyweb: 'Red',
-  reflect: 'Reflejo',
-  lightscreen: 'Pantalla',
-  auroraveil: 'Velo Aurora',
-  tailwind: 'V.Afín',
-  safeguard: 'Salvaguardia',
-  mist: 'Niebla',
+const COND_LABEL: Record<Lang, Record<string, string>> = {
+  es: {
+    stealthrock: 'Roca',
+    spikes: 'Púas',
+    toxicspikes: 'P.Tóxicas',
+    stickyweb: 'Red',
+    reflect: 'Reflejo',
+    lightscreen: 'Pantalla',
+    auroraveil: 'Velo Aurora',
+    tailwind: 'V.Afín',
+    safeguard: 'Salvaguardia',
+    mist: 'Niebla',
+  },
+  en: {
+    stealthrock: 'Rocks',
+    spikes: 'Spikes',
+    toxicspikes: 'T.Spikes',
+    stickyweb: 'Web',
+    reflect: 'Reflect',
+    lightscreen: 'Screen',
+    auroraveil: 'Aurora Veil',
+    tailwind: 'Tailwind',
+    safeguard: 'Safeguard',
+    mist: 'Mist',
+  },
 };
 
-function sideCond(side: Battle['p1']): string[] {
+function sideCond(side: Battle['p1'], lang: Lang): string[] {
   const out: string[] = [];
   for (const [id, c] of Object.entries(side.sideConditions)) {
-    const label = COND_LABEL[id];
+    const label = COND_LABEL[lang][id];
     if (!label) continue;
     const lvl = c.level ?? 1;
     out.push(lvl > 1 ? `${label} x${lvl}` : label);
@@ -296,6 +332,7 @@ export function snapshot(
   battle: Battle,
   myId: string | undefined,
   request: RequestLike | undefined,
+  lang: Lang,
 ): BattleView {
   const me = myId === 'p2' ? battle.p2 : battle.p1;
   const foe = myId === 'p2' ? battle.p1 : battle.p2;
@@ -303,9 +340,10 @@ export function snapshot(
   const reqTeam = request?.side?.pokemon ?? [];
   const team: TeamMon[] = reqTeam.map((p, i) => {
     const c = parseCondition(p.condition ?? '');
+    const name = speciesOf(p.details ?? '');
     return {
       index: i + 1,
-      name: speciesOf(p.details ?? ''),
+      name,
       hp: c.hp,
       maxhp: c.maxhp,
       status: c.status,
@@ -316,21 +354,21 @@ export function snapshot(
       item: itemName(p.item),
       ability: abilityName(p.ability) ?? abilityName(p.baseAbility),
       tera: p.teraType,
+      types: speciesTypes(name),
     };
   });
 
   // De mi Pokémon activo conozco la build entera por el request; la uso para
   // rellenar velocidad, objeto y habilidad aunque aún no se hayan revelado.
   const meReq = reqTeam.find((p) => p.active);
-  const meMon = monView(me.active[0]);
+  const meMon = monView(me.active[0], lang);
   if (meMon) {
     meMon.speed = meReq?.stats?.spe;
     meMon.item = itemName(meReq?.item) ?? meMon.item;
     meMon.ability =
       abilityName(meReq?.ability) ?? abilityName(meReq?.baseAbility) ?? meMon.ability;
-    meMon.teraType = meReq?.teraType ?? meMon.teraType;
   }
-  const foeMon = monView(foe.active[0]);
+  const foeMon = monView(foe.active[0], lang);
   if (foeMon) {
     foeMon.speedRange = speedRange(
       foeMon.name,
@@ -354,6 +392,12 @@ export function snapshot(
       maxpp: m.maxpp ?? 0,
       disabled: Boolean(m.disabled),
       effect,
+      type: mv?.type,
+      category: mv ? (CATEGORY_LABEL[lang][mv.category] ?? mv.category) : undefined,
+      power: mv && mv.category !== 'Status' && mv.basePower > 0 ? mv.basePower : undefined,
+      accuracy: mv && mv.accuracy !== true ? mv.accuracy : undefined,
+      priority: mv?.priority,
+      desc: mv ? mv.shortDesc || mv.desc || undefined : undefined,
     };
   });
 
@@ -373,9 +417,12 @@ export function snapshot(
   if (act?.canDynamax) gimmicks.push({ key: 'd', keyword: 'dynamax', label: 'Dynamax' });
 
   // Mi equipo lo conozco entero (del request); del rival solo lo revelado.
-  const meRevealed: RevealedMon[] = team.map((t) => ({
-    name: t.name,
-    fainted: t.fainted,
+  // me.team solo lista los que saqué al campo: eso es lo que el rival ha visto.
+  const meSeen = new Set(me.team.map((p) => p.speciesForme));
+  const meRevealed: RevealedMon[] = team.map((tm) => ({
+    name: tm.name,
+    fainted: tm.fainted,
+    seen: meSeen.has(tm.name),
   }));
   const foeRevealed: RevealedMon[] = foe.team.map((p) => ({
     name: p.speciesForme,
@@ -389,7 +436,7 @@ export function snapshot(
     me: {
       name: me.name || 'Tú',
       active: meMon,
-      conditions: sideCond(me),
+      conditions: sideCond(me, lang),
       revealed: meRevealed,
       unknown: 0,
       rating: me.rating || undefined,
@@ -397,15 +444,15 @@ export function snapshot(
     foe: {
       name: foe.name || 'Rival',
       active: foeMon,
-      conditions: sideCond(foe),
+      conditions: sideCond(foe, lang),
       revealed: foeRevealed,
       unknown: foeUnknown,
       rating: foe.rating || undefined,
     },
     field: {
-      weather: f.weather ? (WEATHER_LABEL[f.weather] ?? f.weather) : undefined,
-      terrain: f.terrain ? (TERRAIN_LABEL[f.terrain] ?? f.terrain) : undefined,
-      rooms: Object.keys(f.pseudoWeather).map((id) => PSEUDO_LABEL[id] ?? id),
+      weather: f.weather ? (WEATHER_LABEL[lang][f.weather] ?? f.weather) : undefined,
+      terrain: f.terrain ? (TERRAIN_LABEL[lang][f.terrain] ?? f.terrain) : undefined,
+      rooms: Object.keys(f.pseudoWeather).map((id) => PSEUDO_LABEL[lang][id] ?? id),
     },
     moves,
     team,
@@ -423,7 +470,7 @@ export function snapshot(
 }
 
 export interface Action {
-  kind: 'move' | 'switch' | 'search' | 'toggle' | 'challenge' | 'login' | 'logout';
+  kind: 'move' | 'switch' | 'search' | 'toggle' | 'challenge' | 'login' | 'logout' | 'lang';
   name: string;
   detail: string;
   command: string;
@@ -432,16 +479,24 @@ export interface Action {
   item?: string;
   ability?: string;
   tera?: string;
+  types?: string[];
+  status?: string;
   effect?: number;
+  type?: string;
+  category?: string;
+  power?: number;
+  accuracy?: number;
+  priority?: number;
+  desc?: string;
 }
 
 // Menú unificado: primero los movimientos, luego los cambios disponibles.
-export function buildActions(view: BattleView): Action[] {
+export function buildActions(view: BattleView, lang: Lang): Action[] {
   if (view.teamPreview) {
     return [
       {
         kind: 'move',
-        name: 'Empezar (orden por defecto)',
+        name: t(lang).startDefault,
         detail: '',
         command: '/choose default',
         disabled: false,
@@ -457,6 +512,12 @@ export function buildActions(view: BattleView): Action[] {
       command: `/choose move ${i + 1}`,
       disabled: m.disabled,
       effect: m.effect,
+      type: m.type,
+      category: m.category,
+      power: m.power,
+      accuracy: m.accuracy,
+      priority: m.priority,
+      desc: m.desc,
     });
   });
   if (view.canSwitch) {
@@ -472,6 +533,8 @@ export function buildActions(view: BattleView): Action[] {
         item: t.item,
         ability: t.ability,
         tera: t.tera,
+        types: t.types,
+        status: t.status,
       });
     }
   }

@@ -1,5 +1,6 @@
 import { Box, Text } from 'ink';
 import type { Action } from '../battle/battle';
+import { t, type Lang } from '../i18n';
 
 export function Home({
   items,
@@ -8,6 +9,7 @@ export function Home({
   searching,
   challengeTo,
   rows,
+  lang,
 }: {
   items: Action[];
   cursor: number;
@@ -15,7 +17,9 @@ export function Home({
   searching: string[];
   challengeTo?: string | null;
   rows?: number;
+  lang: Lang;
 }) {
+  const L = t(lang);
   const WINDOW = Math.max(6, (rows ?? 14) - 3);
   const start = Math.min(
     Math.max(0, cursor - Math.floor(WINDOW / 2)),
@@ -26,27 +30,29 @@ export function Home({
   return (
     <Box flexDirection="column">
       <Text>
-        Conectado como{' '}
+        {L.connectedAs}
         <Text bold color="cyan">
           {username || '—'}
         </Text>
       </Text>
       {challengeTo ? (
         <Text color="green">
-          Retando a <Text bold>{challengeTo}</Text> · elige modo · Esc cancela
+          {L.challengePre}
+          <Text bold>{challengeTo}</Text>
+          {L.challengePost}
         </Text>
       ) : searching.length > 0 ? (
-        <Text color="yellow">Buscando: {searching.join(', ')} · Enter cancela</Text>
+        <Text color="yellow">{L.searching(searching.join(', '))}</Text>
       ) : (
-        <Text dimColor>Enter despliega una categoría o busca partida</Text>
+        <Text dimColor>{L.homeHint}</Text>
       )}
 
       <Box marginTop={1} flexDirection="column">
         {items.length === 0 ? (
-          <Text dimColor>Cargando…</Text>
+          <Text dimColor>{L.loading}</Text>
         ) : (
           <>
-            {start > 0 ? <Text dimColor>    ▲ más opciones</Text> : null}
+            {start > 0 ? <Text dimColor>    ▲ {L.moreOptions}</Text> : null}
             {visible.map((it, i) => {
             const idx = start + i;
             const sel = idx === cursor;
@@ -61,7 +67,8 @@ export function Home({
             if (
               it.kind === 'challenge' ||
               it.kind === 'login' ||
-              it.kind === 'logout'
+              it.kind === 'logout' ||
+              it.kind === 'lang'
             ) {
               return (
                 <Text key={idx} color={sel ? 'cyan' : 'green'} bold={sel}>
@@ -84,7 +91,7 @@ export function Home({
             );
             })}
             {start + WINDOW < items.length ? (
-              <Text dimColor>    ▼ más opciones</Text>
+              <Text dimColor>    ▼ {L.moreOptions}</Text>
             ) : null}
           </>
         )}
