@@ -8,8 +8,32 @@ import {
   moveTargets,
   parseRequest,
   snapshot,
+  speedRange,
 } from '../src/battle/battle';
 import { doublesView } from './helpers/mockView';
+
+// Réplica exacta de getSpeedRange del cliente de Showdown.
+describe('speedRange', () => {
+  // Dragapult, velocidad base 142.
+  it('fuera de random: naturaleza ±10 % y offset 94 (31 IV + 252 EV)', () => {
+    expect(speedRange('Dragapult', 100, '[Gen 9] OU')).toEqual({ min: 260, max: 421 });
+  });
+
+  it('random: naturaleza neutra (×1) y offset 52 (menos EVs) → máximo más bajo', () => {
+    expect(speedRange('Dragapult', 100, '[Gen 9] Random Battle')).toEqual({ min: 289, max: 341 });
+  });
+
+  it('random dobles también cuenta como random', () => {
+    expect(speedRange('Dragapult', 100, '[Gen 9] Random Doubles Battle')).toEqual({
+      min: 289,
+      max: 341,
+    });
+  });
+
+  it('especie desconocida => sin rango', () => {
+    expect(speedRange('NoExiste', 100, '[Gen 9] OU')).toBeUndefined();
+  });
+});
 
 // --- Lógica pura de la elección en dobles, sobre una vista de mentira ---
 describe('acciones de dobles (lógica pura)', () => {

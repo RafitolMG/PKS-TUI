@@ -245,38 +245,25 @@ function monTypes(p: Pokemon): string[] {
   }
 }
 
-// Réplica del getSpeedRange del cliente de Showdown: rango de velocidad real
-// posible del rival, del mínimo (0 IV/EV, naturaleza -) al máximo (31 IV, 252
-// EV = +94, naturaleza +). En tiers "Random" la naturaleza es neutra (×1), no
-// ±10%, así que el rango sale más estrecho (idéntico a lo que ves en Showdown).
-function speedRange(
+// Réplica de getSpeedRange del cliente de Showdown: rango de velocidad posible
+// del rival, del mínimo (0 IV/EV, naturaleza -) al máximo (31 IV + EVs,
+// naturaleza +). En tiers "Random" no hay variación de naturaleza (×1) y los EVs
+// son menores: el offset del máximo es 52 (31 IV + 21) en vez de 94 (31 + 63).
+export function speedRange(
   name: string,
   level: number,
   tier: string,
-  nature?: string,
 ): { min: number; max: number } | undefined {
   const base = baseSpeed(name);
   if (base == null) return undefined;
   const tr = Math.trunc;
-  let minMult = 0.9;
-  let maxMult = 1.1;
-  if (tier.includes('Random')) {
-    minMult = 1;
-    maxMult = 1;
-  }
-  // Si la naturaleza es conocida, acota el multiplicador correspondiente.
-  if (nature) {
-    const nat = gen9.natures.get(nature);
-    if (nat?.minus === 'spe') maxMult = 0.9;
-    else if (nat?.plus === 'spe') minMult = 1.1;
-    else {
-      minMult = 1;
-      maxMult = 1;
-    }
-  }
+  const isRandom = tier.includes('Random') && tier.includes('Battle');
+  const minNature = isRandom ? 1 : 0.9;
+  const maxNature = isRandom ? 1 : 1.1;
+  const maxOffset = isRandom ? 52 : 94;
   return {
-    min: tr(tr((2 * base * level) / 100 + 5) * minMult),
-    max: tr(tr(((2 * base + 94) * level) / 100 + 5) * maxMult),
+    min: tr(tr((2 * base * level) / 100 + 5) * minNature),
+    max: tr(tr(((2 * base + maxOffset) * level) / 100 + 5) * maxNature),
   };
 }
 
@@ -466,7 +453,7 @@ export function snapshot(
   const foeActive: (MonView | undefined)[] = foe.active.map((p) => {
     const mon = monView(p ?? null, lang);
     if (mon) {
-      mon.speedRange = speedRange(mon.name, mon.level, battle.tier, p?.nature);
+      mon.speedRange = speedRange(mon.name, mon.level, battle.tier);
     }
     return mon;
   });
