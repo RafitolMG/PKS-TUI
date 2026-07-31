@@ -200,3 +200,34 @@ describe('hueco con el activo debilitado pasa (regresión)', () => {
     expect(view.slots[1].pass).toBe(true);
   });
 });
+
+// Regresión: un movimiento bloqueado/de carga (Rayo Solar, Vuelo…) llega SIN
+// `target` en el request, así que no debe pedir objetivo (el motor lo rechaza).
+describe('movimiento sin target en el request no pide objetivo (regresión)', () => {
+  const request = parseRequest(
+    JSON.stringify({
+      active: [
+        { moves: [{ move: 'Solar Beam', id: 'solarbeam', pp: 5, maxpp: 5 }] }, // sin target: en carga
+        { moves: [{ move: 'Tackle', id: 'tackle', pp: 10, maxpp: 10, target: 'normal' }] },
+      ],
+      side: {
+        id: 'p1',
+        name: 'P1',
+        pokemon: [
+          { ident: 'p1: Venusaur', details: 'Venusaur, L50', condition: '100/100', active: true },
+          { ident: 'p1: Pikachu', details: 'Pikachu, L50', condition: '100/100', active: true },
+        ],
+      },
+    }),
+  );
+  const battle = createBattle();
+  for (const l of ['|player|p1|P1|1|', '|gametype|doubles', '|gen|9', '|start']) battle.add(l);
+  const view = snapshot(battle, 'p1', request, 'es');
+
+  it('Rayo Solar (sin target) no pide objetivo; Placaje (con target) sí', () => {
+    const solar = buildSlotActions(view, 0, new Set(), 'es').find((a) => a.name === 'Solar Beam');
+    const tackle = buildSlotActions(view, 1, new Set(), 'es').find((a) => a.name === 'Tackle');
+    expect(solar?.needsTarget).toBe(false);
+    expect(tackle?.needsTarget).toBe(true);
+  });
+});

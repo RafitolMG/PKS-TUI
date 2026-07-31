@@ -389,7 +389,10 @@ function buildMoveView(m: ReqMove, foePoke: Pokemon | null | undefined, lang: La
     accuracy: mv && mv.accuracy !== true ? mv.accuracy : undefined,
     priority: mv?.priority,
     desc: mv ? mv.shortDesc || mv.desc || undefined : undefined,
-    target: m.target ?? mv?.target,
+    // El objetivo lo dicta el request, NO el dex: los movimientos bloqueados o
+    // de carga (Rayo Solar, Vuelo…) llegan sin `target` y entonces no se elige
+    // objetivo (el motor lo rechazaría, ya está fijado del turno anterior).
+    target: m.target,
   };
 }
 
