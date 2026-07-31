@@ -1,10 +1,18 @@
 {
   "name": "pks-tui",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "TUI para Pokémon Showdown",
   "license": "GPL-3.0-or-later",
   "type": "module",
+  "bin": {
+    "pks-tui": "dist/pks-tui.mjs"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "engines": {
     "node": ">=20"
   },
@@ -14,7 +22,13 @@
     "watch": "tsx watch src/index.tsx",
     "spar": "tsx scripts/spar.ts",
     "login-test": "tsx scripts/login-test.ts",
-    "typecheck": "tsc --noEmit"
+    "build": "node scripts/build.mjs",
+    "prepare": "node scripts/build.mjs",
+    "start": "node dist/pks-tui.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "vitest run tests/e2e.test.ts"
   },
   "dependencies": {
     "@inkjs/ui": "^2.0.0",
@@ -29,10 +43,15 @@
     "ws": "^8.21.1"
   },
   "devDependencies": {
+    "@pkmn/randoms": "^0.10.11",
+    "@pkmn/sim": "^0.10.11",
     "@types/node": "^26.1.2",
     "@types/react": "^19.2.17",
     "@types/ws": "^8.18.1",
+    "esbuild": "^0.28.1",
+    "ink-testing-library": "^4.0.0",
     "tsx": "^4.23.1",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.10"
   }
 }

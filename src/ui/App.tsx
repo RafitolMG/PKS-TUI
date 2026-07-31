@@ -6,6 +6,9 @@ import { clearSession, loadSession, saveSession, type Session } from '../net/ses
 import { parseLine, routeOf, type ParsedMessage } from '../protocol/message';
 import {
   buildActions,
+  buildSlotActions,
+  buildTargetActions,
+  combineChoice,
   createBattle,
   createFormatter,
   formatLogLine,
@@ -17,11 +20,14 @@ import {
   type BattleView,
 } from '../battle/battle';
 import type { LogFormatter } from '@pkmn/view';
-import { BattleBoard } from './BattleBoard';
+import { styleLogLine } from '../battle/logstyle';
+import { BattleBoard, type DoublesCtx } from './BattleBoard';
 import { ChatLog } from './ChatLog';
 import { Home } from './Home';
 import { HelpPanel, Panel } from './theme';
 import { parseFormats, toID, type FormatSection } from '../protocol/formats';
+import { t, type Dict, type Lang } from '../i18n';
+import { loadLang, saveLang } from '../settings';
 
 const MAX_PER_ROOM = 500;
 const GLOBAL_ROOM = 'global';
@@ -44,21 +50,32 @@ interface BattleResult {
   winner: string;
 }
 
-const STATUS_BADGE: Record<ConnectionStatus, { text: string; color: string }> = {
-  idle: { text: '○ inactivo', color: 'gray' },
-  connecting: { text: '◌ conectando…', color: 'yellow' },
-  connected: { text: '● conectado', color: 'green' },
-  closed: { text: '○ cerrado', color: 'gray' },
-  error: { text: '✕ error', color: 'red' },
+const STATUS_COLOR: Record<ConnectionStatus, string> = {
+  idle: 'gray',
+  connecting: 'yellow',
+  connected: 'green',
+  closed: 'gray',
+  error: 'red',
 };
+
+function statusBadge(status: ConnectionStatus, L: Dict): { text: string; color: string } {
+  const text = {
+    idle: L.stIdle,
+    connecting: L.stConnecting,
+    connected: L.stConnected,
+    closed: L.stClosed,
+    error: L.stError,
+  }[status];
+  return { text, color: STATUS_COLOR[status] };
+}
 
 // Salas donde se navega con flechas (global y batallas); el resto son de chat.
 function isNavRoom(id: string): boolean {
   return id === GLOBAL_ROOM || id.startsWith('battle-');
 }
 
-function tabLabel(id: string): string {
-  if (id.startsWith('battle-')) return '⚔ ' + (id.split('-')[1] ?? 'batalla');
+function tabLabel(id: string, L: Dict): string {
+  if (id.startsWith('battle-')) return '⚔ ' + (id.split('-')[1] ?? L.battleTab);
   return id;
 }
 
@@ -93,7 +110,9 @@ function buildHomeItems(
   challenges: Record<string, string>,
   challengeTo: string | null,
   account: string | null,
+  lang: Lang,
 ): Action[] {
+  const L = t(lang);
   const items: Action[] = [];
 
   const searchItem = (
@@ -104,7 +123,7 @@ function buildHomeItems(
       return {
         kind: 'search',
         name: label,
-        detail: 'retar',
+        detail: L.detChallenge,
         command: `/challenge ${challengeTo}, ${f.id}`,
         disabled: false,
       };
@@ -113,25 +132,32 @@ function buildHomeItems(
     return {
       kind: 'search',
       name: label,
-      detail: active ? 'buscando…' : '',
+      detail: active ? L.detSearching : '',
       command: active ? `/cancelsearch ${f.id}` : `/search ${f.id}`,
       disabled: false,
     };
   };
 
   if (!challengeTo) {
+    items.push({
+      kind: 'lang',
+      name: L.langToggle,
+      detail: '',
+      command: 'lang:',
+      disabled: false,
+    });
     items.push(
       account
         ? {
             kind: 'logout',
-            name: `Cerrar sesión (${account})`,
+            name: L.logout(account),
             detail: '',
             command: 'logout:',
             disabled: false,
           }
         : {
             kind: 'login',
-            name: 'Iniciar sesión',
+            name: L.login,
             detail: '',
             command: 'login:',
             disabled: false,
@@ -139,16 +165,24 @@ function buildHomeItems(
     );
     items.push({
       kind: 'challenge',
-      name: '＋ Retar a un usuario…',
+      name: L.challengeUser,
       detail: '',
       command: 'challenge:',
       disabled: false,
     });
+    // Nombre legible del formato del reto (challengesFrom da su id); si no lo
+    // encontramos en la lista de formatos, mostramos el id tal cual.
+    const formatName = (id: string): string => {
+      for (const s of sections) {
+        for (const f of s.formats) if (f.id === id) return f.fullName;
+      }
+      return id;
+    };
     for (const [user, format] of Object.entries(challenges)) {
       items.push({
         kind: 'search',
-        name: `Aceptar reto de ${user}`,
-        detail: format,
+        name: L.acceptChallenge(user),
+        detail: formatName(format),
         command: `/accept ${user}`,
         disabled: false,
       });
@@ -157,7 +191,7 @@ function buildHomeItems(
 
   const quick = sections.flatMap((s) => s.formats).filter((f) => f.quickSearch);
   if (quick.length > 0) {
-    items.push({ kind: 'toggle', name: '★ Partida rápida', detail: '', command: '', disabled: true });
+    items.push({ kind: 'toggle', name: L.quickMatch, detail: '', command: '', disabled: true });
     for (const f of quick) items.push(searchItem(f, f.fullName));
   }
 
@@ -178,7 +212,7 @@ function buildHomeItems(
           items.push({
             kind: 'search',
             name: f.name,
-            detail: f.needsTeam ? 'equipo' : 'reto',
+            detail: f.needsTeam ? L.detNeedTeam : L.detNeedChallenge,
             command: '',
             disabled: true,
           });
@@ -241,25 +275,113 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   const [lastError, setLastError] = useState('');
   // Mecánica armada (tera/mega/dynamax) que se aplicará al próximo movimiento.
   const [armed, setArmed] = useState<string | null>(null);
+  // Elección hueco a hueco en dobles.
+  const [dbl, setDbl] = useState<{
+    slot: number;
+    chosen: (string | null)[]; // comando por hueco (o 'pass'), null si sin decidir
+    labels: (string | null)[]; // etiqueta legible por hueco (nombre del mov./cambio)
+    targeting: Action | null;
+    confirming: boolean;
+  } | null>(null);
+  // Singles: jugada a la espera de confirmación (no se envía hasta confirmar).
+  const [confirm, setConfirm] = useState<{ command: string; label: string } | null>(null);
   const [showHelp, setShowHelp] = useState(false);
+  const [lang, setLang] = useState<Lang>(loadLang());
+  const L = t(lang);
   const battles = useRef<Map<string, BattleEntry>>(new Map());
   const usernameRef = useRef('');
+  // El handler de mensajes se registra una vez; el idioma se lee por ref.
+  const langRef = useRef(lang);
+  langRef.current = lang;
 
   const battleView = battleViews[activeId];
   const ended = battleResults[activeId];
   const inBattle = activeId.startsWith('battle-') && !!battleView;
+
+  // ¿Turno de dobles con decisiones por hueco? (la vista previa de equipo y los
+  // relevos de un solo hueco usan el flujo normal más abajo).
+  const doublesTurn =
+    inBattle &&
+    !!battleView &&
+    battleView.doubles &&
+    !ended &&
+    !battleView.waiting &&
+    !battleView.teamPreview &&
+    battleView.slots.length > 0;
+
+  // Estado efectivo de la elección en dobles: si aún no hay progreso, se deriva
+  // de los huecos (los que no deciden ya quedan como "pass").
+  const dblActive =
+    doublesTurn && battleView
+      ? (dbl ?? {
+          slot: battleView.slots.findIndex((s) => !s.pass),
+          chosen: battleView.slots.map((s) => (s.pass ? 'pass' : null)),
+          labels: battleView.slots.map((s) => (s.pass ? L.noAction : null)),
+          targeting: null as Action | null,
+          confirming: false,
+        })
+      : null;
+
+  // Banquillo ya usado por otro hueco este turno (no puedes sacar dos veces al
+  // mismo Pokémon).
+  const usedSwitch = new Set<number>();
+  if (dblActive) {
+    for (const c of dblActive.chosen) {
+      const m = c ? /^switch (\d+)/.exec(c) : null;
+      if (m) usedSwitch.add(Number(m[1]));
+    }
+  }
+
+  // Ya envié la jugada de este turno y espero al rival (bloquea la entrada).
+  const sent = inBattle && !ended && !!pending[activeId];
+  // Singles esperando confirmación (no en dobles, ni en team preview, ni tras
+  // enviar).
+  const singlesConfirm =
+    inBattle && !doublesTurn && !ended && !sent && !!confirm ? confirm : null;
+
+  const confirmBtn: Action = {
+    kind: 'move',
+    name: L.confirmSend,
+    detail: '',
+    command: '',
+    choice: '',
+    disabled: false,
+  };
+
   const actions =
-    inBattle && battleView && !battleView.waiting && !ended
-      ? buildActions(battleView)
-      : activeId === GLOBAL_ROOM
-        ? buildHomeItems(formats, searching, expanded, challenges, challengeTo, account)
-        : [];
+    doublesTurn && dblActive && battleView
+      ? dblActive.confirming
+        ? [confirmBtn]
+        : dblActive.targeting
+          ? buildTargetActions(battleView, dblActive.slot, dblActive.targeting, lang)
+          : buildSlotActions(battleView, dblActive.slot, usedSwitch, lang)
+      : singlesConfirm
+        ? [confirmBtn]
+        : inBattle && battleView && !battleView.waiting && !ended
+          ? buildActions(battleView, lang)
+          : activeId === GLOBAL_ROOM
+            ? buildHomeItems(formats, searching, expanded, challenges, challengeTo, account, lang)
+            : [];
   const curCursor = effectiveCursor(actions, cursor);
+
+  const doublesCtx: DoublesCtx | null =
+    doublesTurn && dblActive && battleView
+      ? {
+          slot: dblActive.slot,
+          total: battleView.slots.length,
+          monName: battleView.me.active[dblActive.slot]?.name ?? '—',
+          targeting: !!dblActive.targeting,
+          confirming: dblActive.confirming,
+          chosen: dblActive.labels,
+          gimmicks: battleView.slots[dblActive.slot]?.gimmicks ?? [],
+        }
+      : null;
   const rootWidth = inBattle ? Math.min(cols, 120) : Math.min(cols, 64);
   const logLines = Math.max(8, rows - 10);
   // Registro adaptable: al lado del tablero si hay sitio, debajo si es estrecha.
-  const BOARD_W = 40;
-  const wide = cols >= BOARD_W + 46;
+  // Ancho suficiente para que quepan los datos del movimiento sin recortarse.
+  const BOARD_W = 52;
+  const wide = cols >= BOARD_W + 40;
   const boardW = wide ? BOARD_W : rootWidth;
   const logRows = wide ? logLines : Math.max(5, rows - 32);
 
@@ -270,13 +392,36 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     setChallengeTo(null);
   }, [activeId]);
 
-  // Reinicia el cursor y desarma la mecánica al empezar un turno nuevo / cambio
-  // forzado / preview.
+  // Al empezar un turno / relevo / preview se reinicia la elección pendiente
+  // (dobles y confirmación de singles).
   useEffect(() => {
-    setCursor(actions.length ? firstEnabled(actions) : 0);
-    setArmed(null);
+    setDbl(null);
+    setConfirm(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId, battleView?.turn, battleView?.forceSwitch, battleView?.teamPreview]);
+
+  // La mecánica armada es por hueco: se desarma al cambiar de turno o de hueco
+  // (pero NO al entrar en el submenú de objetivo, para no perderla).
+  useEffect(() => {
+    setArmed(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId, battleView?.turn, battleView?.forceSwitch, battleView?.teamPreview, dbl?.slot]);
+
+  // El cursor se recoloca en la primera opción válida al cambiar de turno, de
+  // hueco o al entrar/salir del submenú de objetivo.
+  useEffect(() => {
+    setCursor(actions.length ? firstEnabled(actions) : 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    activeId,
+    battleView?.turn,
+    battleView?.forceSwitch,
+    battleView?.teamPreview,
+    dbl?.slot,
+    Boolean(dbl?.targeting),
+    Boolean(dbl?.confirming),
+    Boolean(confirm),
+  ]);
 
   const switchRoom = (dir: number) => {
     const i = rooms.order.indexOf(activeId);
@@ -339,9 +484,10 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       exit();
       return;
     }
-    // Con la ayuda abierta solo se puede cerrar (o salir con Ctrl+C, ya tratado).
+    // Con la ayuda abierta, cualquier tecla la cierra (salvo Ctrl+C): así no
+    // dependemos de cómo cada terminal codifique Escape.
     if (showHelp) {
-      if (ch === '?' || key.escape) setShowHelp(false);
+      setShowHelp(false);
       return;
     }
     if (key.ctrl && ch === 'w') {
@@ -416,9 +562,15 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       return;
     }
 
-    // Armar/desarmar una mecánica (tera/mega/dynamax) con su tecla.
-    if (inBattle && battleView && ch && !key.ctrl && !key.meta) {
-      const g = battleView.gimmicks.find((gm) => gm.key === ch);
+    // Armar/desarmar una mecánica (tera/mega/dynamax) con su tecla. En dobles
+    // son las del hueco que se está decidiendo. No se puede cambiar mientras se
+    // confirma (la jugada ya está compuesta).
+    if (inBattle && battleView && ch && !key.ctrl && !key.meta && !confirm && !dblActive?.confirming) {
+      const gs =
+        doublesTurn && dblActive
+          ? (battleView.slots[dblActive.slot]?.gimmicks ?? [])
+          : battleView.gimmicks;
+      const g = gs.find((gm) => gm.key === ch);
       if (g) {
         setArmed((cur) => (cur === g.keyword ? null : g.keyword));
         return;
@@ -430,6 +582,102 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     if (key.return) {
       const a = actions[curCursor];
       if (!a || a.disabled) return;
+
+      // --- Dobles: acumular la elección de cada hueco y, al completar todos,
+      // enviar un único /choose con las decisiones separadas por comas. ---
+      if (doublesTurn && dblActive && battleView) {
+        if (pending[activeId]) return; // ya enviaste este turno
+
+        // Pantalla de confirmación: envía el /choose combinado del turno.
+        if (dblActive.confirming) {
+          connection.send(combineChoice(dblActive.chosen), activeId);
+          setPending((p) => ({ ...p, [activeId]: true }));
+          return;
+        }
+
+        // Etiqueta de la mecánica armada, para mostrarla en el resumen.
+        const g = battleView.slots[dblActive.slot]?.gimmicks.find((gm) => gm.keyword === armed);
+        const tag = g ? ` (${g.label})` : '';
+        const withGimmick = (choice: string) => (armed ? `${choice} ${armed}` : choice);
+
+        // Registra la elección del hueco actual (comando + etiqueta legible) y
+        // avanza. Cuando ya están todos, pasa a confirmar (NO se envía aún, para
+        // poder revisar y cambiar con Esc).
+        const commitSlot = (choice: string, label: string) => {
+          const chosen = dblActive.chosen.slice();
+          const labels = dblActive.labels.slice();
+          chosen[dblActive.slot] = choice;
+          labels[dblActive.slot] = label;
+          const next = chosen.findIndex((c) => c === null);
+          setDbl({
+            slot: next === -1 ? dblActive.slot : next,
+            chosen,
+            labels,
+            targeting: null,
+            confirming: next === -1,
+          });
+        };
+
+        if (a.kind === 'target') {
+          const mv = dblActive.targeting?.name ?? '';
+          commitSlot(withGimmick(a.choice ?? ''), `${mv} → ${a.name}${tag}`);
+          return;
+        }
+        if (a.kind === 'switch') {
+          commitSlot(a.choice ?? '', `↩ ${a.name}`);
+          return;
+        }
+        if (a.kind === 'move') {
+          if (a.needsTarget) {
+            const targets = buildTargetActions(battleView, dblActive.slot, a, lang);
+            if (targets.length > 1) {
+              // Varios objetivos posibles: abre el submenú para elegir a quién.
+              setDbl({ ...dblActive, targeting: a });
+              return;
+            }
+            // Un único objetivo (o ninguno): se resuelve solo.
+            const only = targets[0];
+            const label = only ? `${a.name} → ${only.name}${tag}` : `${a.name}${tag}`;
+            commitSlot(withGimmick(only?.choice ?? a.choice ?? ''), label);
+            return;
+          }
+          commitSlot(withGimmick(a.choice ?? ''), `${a.name}${tag}`);
+          return;
+        }
+        return;
+      }
+
+      // --- Singles: elegir una jugada la deja pendiente de confirmación; en la
+      // pantalla de confirmación, Enter la envía. (La vista previa de equipo no
+      // pasa por aquí: se manda directa más abajo.) ---
+      if (inBattle && !doublesTurn && battleView && !battleView.teamPreview) {
+        if (confirm) {
+          if (!pending[activeId]) {
+            setPending((p) => ({ ...p, [activeId]: true }));
+            connection.send(confirm.command, activeId);
+          }
+          setConfirm(null);
+          setArmed(null);
+          return;
+        }
+        if (a.kind === 'move' || a.kind === 'switch') {
+          if (pending[activeId]) return;
+          const command = a.kind === 'move' && armed ? `${a.command} ${armed}` : a.command;
+          const g = battleView.gimmicks.find((gm) => gm.keyword === armed);
+          const tag = g ? ` (${g.label})` : '';
+          setConfirm({ command, label: `${a.name}${tag}` });
+          return;
+        }
+      }
+
+      if (a.kind === 'lang') {
+        setLang((cur) => {
+          const next: Lang = cur === 'es' ? 'en' : 'es';
+          saveLang(next);
+          return next;
+        });
+        return;
+      }
       if (a.kind === 'toggle') {
         const name = a.command.slice('toggle:'.length);
         setExpanded((prev) => {
@@ -478,6 +726,37 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       return;
     }
     if (key.escape) {
+      // Dobles: Esc deshace. Si estoy eligiendo objetivo, vuelvo al menú del
+      // hueco. Si no (eligiendo o confirmando), retrocedo al último hueco ya
+      // decidido y lo dejo listo para rehacerlo.
+      if (doublesTurn && dblActive && battleView && !pending[activeId]) {
+        if (dblActive.targeting) {
+          setDbl({ ...dblActive, targeting: null });
+          return;
+        }
+        // Al confirmar, el propio hueco actual ya está decidido y es candidato.
+        const from = dblActive.confirming ? dblActive.chosen.length - 1 : dblActive.slot - 1;
+        let prev = -1;
+        for (let i = from; i >= 0; i--) {
+          if (dblActive.chosen[i] && dblActive.chosen[i] !== 'pass') {
+            prev = i;
+            break;
+          }
+        }
+        if (prev !== -1) {
+          const chosen = dblActive.chosen.slice();
+          const labels = dblActive.labels.slice();
+          chosen[prev] = null;
+          labels[prev] = null;
+          setDbl({ slot: prev, chosen, labels, targeting: null, confirming: false });
+        }
+        return;
+      }
+      // Singles: Esc en la confirmación vuelve al menú para cambiar la jugada.
+      if (singlesConfirm && !pending[activeId]) {
+        setConfirm(null);
+        return;
+      }
       if (challengeTo) setChallengeTo(null);
       return;
     }
@@ -510,27 +789,16 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           // ignore
         }
       } else if (msg.type === 'updatechallenges') {
+        // challengesFrom es el estado completo y autoritativo de los retos que
+        // me han enviado: lo REEMPLAZAMOS (no fusionar), así los retos que
+        // acepto, rechazo o que el rival retira desaparecen de la lista.
         try {
           const j = JSON.parse(msg.body) as {
             challengesFrom?: Record<string, string>;
           };
-          setChallenges((c) => ({ ...c, ...(j.challengesFrom ?? {}) }));
+          setChallenges(j.challengesFrom ?? {});
         } catch {
           // ignore
-        }
-      } else if (msg.type === 'pm') {
-        // Los retos entrantes llegan como PM: |pm|EMISOR|YO|/challenge FORMATO
-        const p = msg.body.split('|');
-        const sender = (p[0] ?? '').replace(/^[^A-Za-z0-9]+/, '').trim();
-        const content = p[2] ?? '';
-        if (content.startsWith('/challenge') && toID(sender) !== toID(usernameRef.current)) {
-          const format = content.slice('/challenge'.length).trim();
-          setChallenges((c) => {
-            const next = { ...c };
-            if (format) next[sender] = format;
-            else delete next[sender];
-            return next;
-          });
         }
       }
 
@@ -614,7 +882,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             // líneas de la sala que no son de batalla
           }
         }
-        const view = snapshot(entry.battle, entry.myId, entry.request);
+        const view = snapshot(entry.battle, entry.myId, entry.request, langRef.current);
         setBattleViews((prev) => ({ ...prev, [id]: view }));
         setBattleLogs((prev) => ({ ...prev, [id]: entry.log.slice() }));
       }
@@ -648,7 +916,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   }, [connection]);
 
   const messages = rooms.messages[activeId] ?? [];
-  const badge = STATUS_BADGE[status];
+  const badge = statusBadge(status, L);
 
   return (
     <Box flexDirection="column" width={rootWidth}>
@@ -668,7 +936,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
               bold={id === activeId}
             >
               {' '}
-              {tabLabel(id)}
+              {tabLabel(id, L)}
               {' '}
             </Text>
           </Box>
@@ -686,7 +954,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       ) : null}
 
       {showHelp ? (
-        <HelpPanel width={rootWidth} minHeight={logLines} />
+        <HelpPanel width={rootWidth} minHeight={logLines} lang={lang} />
       ) : inBattle && battleView ? (
         <Box flexDirection={wide ? 'row' : 'column'}>
           <BattleBoard
@@ -695,19 +963,26 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             cursor={curCursor}
             result={ended}
             armed={armed}
+            doubles={doublesCtx}
+            confirmLabel={singlesConfirm?.label ?? null}
+            sent={sent}
             width={boardW}
+            lang={lang}
           />
           <Panel
-            title="REGISTRO"
+            title={L.logTitle}
             width={wide ? undefined : boardW}
             flexGrow={wide ? 1 : undefined}
             minHeight={wide ? logLines : logRows}
           >
-            {(battleLogs[activeId] ?? []).slice(-logRows).map((l, i) => (
-              <Text key={i} wrap="truncate-end">
-                {l}
-              </Text>
-            ))}
+            {(battleLogs[activeId] ?? []).slice(-logRows).map((l, i) => {
+              const s = styleLogLine(l, lang);
+              return (
+                <Text key={i} wrap="truncate-end" color={s.color} bold={s.bold} dimColor={s.dim}>
+                  {s.text}
+                </Text>
+              );
+            })}
           </Panel>
         </Box>
       ) : activeId === GLOBAL_ROOM ? (
@@ -725,6 +1000,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             searching={searching}
             challengeTo={challengeTo}
             rows={logLines}
+            lang={lang}
           />
         </Box>
       ) : (
@@ -744,11 +1020,11 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           <>
             <Text color="cyan">
               {inputPurpose === 'challenge'
-                ? 'Retar a: '
+                ? L.promptChallenge
                 : inputPurpose === 'login-user'
-                  ? 'Usuario: '
+                  ? L.promptUser
                   : inputPurpose === 'login-pass'
-                    ? 'Contraseña: '
+                    ? L.promptPass
                     : '❯ '}
             </Text>
             <Box flexGrow={1}>
@@ -759,22 +1035,32 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             <Text color="cyan">▏</Text>
           </>
         ) : (
-          <Text dimColor>❯ (Tab para escribir)</Text>
+          <Text dimColor>{L.inputHintType}</Text>
         )}
       </Box>
 
       <Text dimColor>
         {showHelp
-          ? '? / Esc cerrar ayuda'
+          ? L.footHelp
           : mode === 'input'
-            ? 'Enter enviar · Tab volver · ←→ sala · Ctrl+W cerrar · Ctrl+C salir'
-            : inBattle
-              ? `↑↓ elegir · Enter${
-                  battleView && battleView.gimmicks.length > 0
-                    ? ' · ' + battleView.gimmicks.map((g) => g.key).join('/') + ' mecánica'
-                    : ''
-                } · Ctrl+T timer · ? ayuda`
-              : '↑↓ elegir · Enter buscar · Tab escribir · ←→ sala · ? ayuda'}
+            ? L.footInput
+            : doublesTurn && dblActive
+              ? dblActive.confirming
+                ? L.footConfirm
+                : L.footDoubles(
+                    (battleView?.slots[dblActive.slot]?.gimmicks ?? [])
+                      .map((g) => g.key)
+                      .join('/') || null,
+                  )
+              : singlesConfirm
+                ? L.footConfirm
+                : inBattle
+                  ? L.footBattle(
+                      battleView && battleView.gimmicks.length > 0
+                        ? battleView.gimmicks.map((g) => g.key).join('/')
+                        : null,
+                    )
+                  : L.footNav}
       </Text>
     </Box>
   );
