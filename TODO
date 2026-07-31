@@ -1,0 +1,69 @@
+# Backlog de PKS-TUI
+
+Notas de las ideas originales, reescritas como tareas con criterio de
+aceptación. Marcadas ✅ las ya implementadas en esta iteración.
+
+## Hecho
+
+### ✅ Retos entrantes en la pantalla de inicio
+Objetivo: que los retos que me envían otros usuarios aparezcan y pueda
+aceptarlos.
+- La lista de retos sale de `updatechallenges` (`challengesFrom`), que es la
+  fuente única y autoritativa.
+- Al aceptar, rechazar o retirar un reto, este desaparece de la lista
+  (se reemplaza el estado, no se fusiona).
+- El formato se muestra con su nombre legible, no con el id.
+- Aceptar envía `/utm null` + `/accept <usuario>` (equipo autogenerado en
+  formatos random).
+
+### ✅ Combates dobles
+Objetivo: poder jugar dobles, no solo singles.
+- El tablero muestra los dos Pokémon activos por bando, numerados ①②.
+- La elección es hueco a hueco: para cada activo se elige movimiento o cambio.
+- Los movimientos de objetivo único (`normal`, `any`, `adjacentFoe`…) piden a
+  quién apuntar; el submenú muestra la efectividad contra cada objetivo.
+  Objetivos: rival = +1/+2, aliado = -1/-2. Si solo hay un objetivo válido, se
+  resuelve solo.
+- No se puede sacar dos veces al mismo Pokémon del banquillo el mismo turno.
+- Al decidir todos los huecos se envía un único `/choose a, b`.
+- Las mecánicas (tera/mega/dynamax) se arman por hueco; Esc deshace la última
+  elección o sale del submenú de objetivo.
+- Singles sigue funcionando igual que antes (sin regresiones).
+
+### ✅ Stats base (estilo wikidex)
+Objetivo: ver los stats base de la especie (no IVs/EVs).
+- Cada Pokémon activo y cada opción de cambio muestran PS/At/Def/AtEsp/DefEsp/Vel.
+- Los valores salen del dex (`@pkmn/data`), son públicos y fijos por especie.
+- El color indica de un vistazo dónde destaca la especie (verde alto, rojo flojo).
+
+### ✅ Suite de pruebas (unit, integración, interfaz, e2e)
+Objetivo: verificar que todo funciona, no solo que compila.
+- `npm test` (vitest): 31 pruebas en 4 niveles.
+- Unitarias del protocolo; integración protocolo→`snapshot`; render de
+  `BattleBoard` con `ink-testing-library` al ancho real; y **e2e** que juega
+  batallas reales de dobles/singles contra el motor de `@pkmn/sim` conducidas
+  por la misma lógica de la TUI, exigiendo cero elecciones inválidas.
+- El e2e cazó y se corrigió un bug real: un hueco con el activo debilitado y sin
+  relevo debe pasar (`pass`), no elegir movimiento.
+
+### ✅ Ejecutable / empaquetado (comando `pks-tui`)
+Objetivo: poder escribir `pks-tui` en la terminal, como cualquier programa del
+sistema.
+- `npm run build` empaqueta la app en `dist/pks-tui.mjs` (bundle con esbuild,
+  shebang de Node, corre sin `tsx`).
+- `bin` en `package.json` → `npm link` / `npm i -g` dejan el comando `pks-tui`.
+- `packaging/PKGBUILD` para AUR/pacman: `makepkg -si` instala el comando en
+  `/usr/bin/pks-tui`.
+- Documentado en el README.
+
+## Backlog (próximos pasos)
+
+- **Constructor de equipos**: hoy solo se pueden buscar/aceptar formatos con
+  equipo autogenerado (random). Para OU y demás hace falta importar/gestionar
+  equipos (`/utm <equipo>`).
+- **Dobles, casos avanzados**: apuntar a un aliado con movimientos `normal`
+  (ahora solo se ofrecen los rivales), y soporte de triples/multi/free-for-all.
+- **CI**: ejecutar `npm run typecheck` y `npm test` en cada push (GitHub Actions).
+- **Publicar release**: etiquetar una versión (`v0.1.0`) para que el PKGBUILD
+  pueda basarse en un tarball estable en vez de compilar desde `HEAD`.
+- **Persistir preferencias**: recordar formato favorito y último rival retado.

@@ -6,6 +6,9 @@ import { clearSession, loadSession, saveSession, type Session } from '../net/ses
 import { parseLine, routeOf, type ParsedMessage } from '../protocol/message';
 import {
   buildActions,
+  buildSlotActions,
+  buildTargetActions,
+  combineChoice,
   createBattle,
   createFormatter,
   formatLogLine,
@@ -18,7 +21,7 @@ import {
 } from '../battle/battle';
 import type { LogFormatter } from '@pkmn/view';
 import { styleLogLine } from '../battle/logstyle';
-import { BattleBoard } from './BattleBoard';
+import { BattleBoard, type DoublesCtx } from './BattleBoard';
 import { ChatLog } from './ChatLog';
 import { Home } from './Home';
 import { HelpPanel, Panel } from './theme';
@@ -167,11 +170,19 @@ function buildHomeItems(
       command: 'challenge:',
       disabled: false,
     });
+    // Nombre legible del formato del reto (challengesFrom da su id); si no lo
+    // encontramos en la lista de formatos, mostramos el id tal cual.
+    const formatName = (id: string): string => {
+      for (const s of sections) {
+        for (const f of s.formats) if (f.id === id) return f.fullName;
+      }
+      return id;
+    };
     for (const [user, format] of Object.entries(challenges)) {
       items.push({
         kind: 'search',
         name: L.acceptChallenge(user),
-        detail: format,
+        detail: formatName(format),
         command: `/accept ${user}`,
         disabled: false,
       });
@@ -264,6 +275,16 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   const [lastError, setLastError] = useState('');
   // Mecánica armada (tera/mega/dynamax) que se aplicará al próximo movimiento.
   const [armed, setArmed] = useState<string | null>(null);
+  // Elección hueco a hueco en dobles.
+  const [dbl, setDbl] = useState<{
+    slot: number;
+    chosen: (string | null)[]; // comando por hueco (o 'pass'), null si sin decidir
+    labels: (string | null)[]; // etiqueta legible por hueco (nombre del mov./cambio)
+    targeting: Action | null;
+    confirming: boolean;
+  } | null>(null);
+  // Singles: jugada a la espera de confirmación (no se envía hasta confirmar).
+  const [confirm, setConfirm] = useState<{ command: string; label: string } | null>(null);
   const [showHelp, setShowHelp] = useState(false);
   const [lang, setLang] = useState<Lang>(loadLang());
   const L = t(lang);
@@ -276,13 +297,85 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   const battleView = battleViews[activeId];
   const ended = battleResults[activeId];
   const inBattle = activeId.startsWith('battle-') && !!battleView;
+
+  // ¿Turno de dobles con decisiones por hueco? (la vista previa de equipo y los
+  // relevos de un solo hueco usan el flujo normal más abajo).
+  const doublesTurn =
+    inBattle &&
+    !!battleView &&
+    battleView.doubles &&
+    !ended &&
+    !battleView.waiting &&
+    !battleView.teamPreview &&
+    battleView.slots.length > 0;
+
+  // Estado efectivo de la elección en dobles: si aún no hay progreso, se deriva
+  // de los huecos (los que no deciden ya quedan como "pass").
+  const dblActive =
+    doublesTurn && battleView
+      ? (dbl ?? {
+          slot: battleView.slots.findIndex((s) => !s.pass),
+          chosen: battleView.slots.map((s) => (s.pass ? 'pass' : null)),
+          labels: battleView.slots.map((s) => (s.pass ? L.noAction : null)),
+          targeting: null as Action | null,
+          confirming: false,
+        })
+      : null;
+
+  // Banquillo ya usado por otro hueco este turno (no puedes sacar dos veces al
+  // mismo Pokémon).
+  const usedSwitch = new Set<number>();
+  if (dblActive) {
+    for (const c of dblActive.chosen) {
+      const m = c ? /^switch (\d+)/.exec(c) : null;
+      if (m) usedSwitch.add(Number(m[1]));
+    }
+  }
+
+  // Ya envié la jugada de este turno y espero al rival (bloquea la entrada).
+  const sent = inBattle && !ended && !!pending[activeId];
+  // Singles esperando confirmación (no en dobles, ni en team preview, ni tras
+  // enviar).
+  const singlesConfirm =
+    inBattle && !doublesTurn && !ended && !sent && !!confirm ? confirm : null;
+
+  const confirmBtn: Action = {
+    kind: 'move',
+    name: L.confirmSend,
+    detail: '',
+    command: '',
+    choice: '',
+    disabled: false,
+  };
+
   const actions =
-    inBattle && battleView && !battleView.waiting && !ended
-      ? buildActions(battleView, lang)
-      : activeId === GLOBAL_ROOM
-        ? buildHomeItems(formats, searching, expanded, challenges, challengeTo, account, lang)
-        : [];
+    doublesTurn && dblActive && battleView
+      ? dblActive.confirming
+        ? [confirmBtn]
+        : dblActive.targeting
+          ? buildTargetActions(battleView, dblActive.slot, dblActive.targeting, lang)
+          : buildSlotActions(battleView, dblActive.slot, usedSwitch, lang)
+      : singlesConfirm
+        ? [confirmBtn]
+        : inBattle && battleView && !battleView.waiting && !ended
+          ? buildActions(battleView, lang)
+          : activeId === GLOBAL_ROOM
+            ? buildHomeItems(formats, searching, expanded, challenges, challengeTo, account, lang)
+            : [];
   const curCursor = effectiveCursor(actions, cursor);
+
+  const doublesCtx: DoublesCtx | null =
+    doublesTurn && dblActive && battleView
+      ? {
+          slot: dblActive.slot,
+          total: battleView.slots.length,
+          monName: battleView.me.active[dblActive.slot]?.name ?? '—',
+          targeting: !!dblActive.targeting,
+          confirming: dblActive.confirming,
+          chosen: dblActive.labels,
+          gimmicks: battleView.slots[dblActive.slot]?.gimmicks ?? [],
+        }
+      : null;
   const rootWidth = inBattle ? Math.min(cols, 120) : Math.min(cols, 64);
   const logLines = Math.max(8, rows - 10);
   // Registro adaptable: al lado del tablero si hay sitio, debajo si es estrecha.
@@ -299,13 +392,36 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     setChallengeTo(null);
   }, [activeId]);
 
-  // Reinicia el cursor y desarma la mecánica al empezar un turno nuevo / cambio
-  // forzado / preview.
+  // Al empezar un turno / relevo / preview se reinicia la elección pendiente
+  // (dobles y confirmación de singles).
   useEffect(() => {
-    setCursor(actions.length ? firstEnabled(actions) : 0);
-    setArmed(null);
+    setDbl(null);
+    setConfirm(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId, battleView?.turn, battleView?.forceSwitch, battleView?.teamPreview]);
+
+  // La mecánica armada es por hueco: se desarma al cambiar de turno o de hueco
+  // (pero NO al entrar en el submenú de objetivo, para no perderla).
+  useEffect(() => {
+    setArmed(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId, battleView?.turn, battleView?.forceSwitch, battleView?.teamPreview, dbl?.slot]);
+
+  // El cursor se recoloca en la primera opción válida al cambiar de turno, de
+  // hueco o al entrar/salir del submenú de objetivo.
+  useEffect(() => {
+    setCursor(actions.length ? firstEnabled(actions) : 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    activeId,
+    battleView?.turn,
+    battleView?.forceSwitch,
+    battleView?.teamPreview,
+    dbl?.slot,
+    Boolean(dbl?.targeting),
+    Boolean(dbl?.confirming),
+    Boolean(confirm),
+  ]);
 
   const switchRoom = (dir: number) => {
     const i = rooms.order.indexOf(activeId);
@@ -446,9 +562,15 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       return;
     }
 
-    // Armar/desarmar una mecánica (tera/mega/dynamax) con su tecla.
-    if (inBattle && battleView && ch && !key.ctrl && !key.meta) {
-      const g = battleView.gimmicks.find((gm) => gm.key === ch);
+    // Armar/desarmar una mecánica (tera/mega/dynamax) con su tecla. En dobles
+    // son las del hueco que se está decidiendo. No se puede cambiar mientras se
+    // confirma (la jugada ya está compuesta).
+    if (inBattle && battleView && ch && !key.ctrl && !key.meta && !confirm && !dblActive?.confirming) {
+      const gs =
+        doublesTurn && dblActive
+          ? (battleView.slots[dblActive.slot]?.gimmicks ?? [])
+          : battleView.gimmicks;
+      const g = gs.find((gm) => gm.key === ch);
       if (g) {
         setArmed((cur) => (cur === g.keyword ? null : g.keyword));
         return;
@@ -460,6 +582,94 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     if (key.return) {
       const a = actions[curCursor];
       if (!a || a.disabled) return;
+
+      // --- Dobles: acumular la elección de cada hueco y, al completar todos,
+      // enviar un único /choose con las decisiones separadas por comas. ---
+      if (doublesTurn && dblActive && battleView) {
+        if (pending[activeId]) return; // ya enviaste este turno
+
+        // Pantalla de confirmación: envía el /choose combinado del turno.
+        if (dblActive.confirming) {
+          connection.send(combineChoice(dblActive.chosen), activeId);
+          setPending((p) => ({ ...p, [activeId]: true }));
+          return;
+        }
+
+        // Etiqueta de la mecánica armada, para mostrarla en el resumen.
+        const g = battleView.slots[dblActive.slot]?.gimmicks.find((gm) => gm.keyword === armed);
+        const tag = g ? ` (${g.label})` : '';
+        const withGimmick = (choice: string) => (armed ? `${choice} ${armed}` : choice);
+
+        // Registra la elección del hueco actual (comando + etiqueta legible) y
+        // avanza. Cuando ya están todos, pasa a confirmar (NO se envía aún, para
+        // poder revisar y cambiar con Esc).
+        const commitSlot = (choice: string, label: string) => {
+          const chosen = dblActive.chosen.slice();
+          const labels = dblActive.labels.slice();
+          chosen[dblActive.slot] = choice;
+          labels[dblActive.slot] = label;
+          const next = chosen.findIndex((c) => c === null);
+          setDbl({
+            slot: next === -1 ? dblActive.slot : next,
+            chosen,
+            labels,
+            targeting: null,
+            confirming: next === -1,
+          });
+        };
+
+        if (a.kind === 'target') {
+          const mv = dblActive.targeting?.name ?? '';
+          commitSlot(withGimmick(a.choice ?? ''), `${mv} → ${a.name}${tag}`);
+          return;
+        }
+        if (a.kind === 'switch') {
+          commitSlot(a.choice ?? '', `↩ ${a.name}`);
+          return;
+        }
+        if (a.kind === 'move') {
+          if (a.needsTarget) {
+            const targets = buildTargetActions(battleView, dblActive.slot, a, lang);
+            if (targets.length > 1) {
+              // Varios objetivos posibles: abre el submenú para elegir a quién.
+              setDbl({ ...dblActive, targeting: a });
+              return;
+            }
+            // Un único objetivo (o ninguno): se resuelve solo.
+            const only = targets[0];
+            const label = only ? `${a.name} → ${only.name}${tag}` : `${a.name}${tag}`;
+            commitSlot(withGimmick(only?.choice ?? a.choice ?? ''), label);
+            return;
+          }
+          commitSlot(withGimmick(a.choice ?? ''), `${a.name}${tag}`);
+          return;
+        }
+        return;
+      }
+
+      // --- Singles: elegir una jugada la deja pendiente de confirmación; en la
+      // pantalla de confirmación, Enter la envía. (La vista previa de equipo no
+      // pasa por aquí: se manda directa más abajo.) ---
+      if (inBattle && !doublesTurn && battleView && !battleView.teamPreview) {
+        if (confirm) {
+          if (!pending[activeId]) {
+            setPending((p) => ({ ...p, [activeId]: true }));
+            connection.send(confirm.command, activeId);
+          }
+          setConfirm(null);
+          setArmed(null);
+          return;
+        }
+        if (a.kind === 'move' || a.kind === 'switch') {
+          if (pending[activeId]) return;
+          const command = a.kind === 'move' && armed ? `${a.command} ${armed}` : a.command;
+          const g = battleView.gimmicks.find((gm) => gm.keyword === armed);
+          const tag = g ? ` (${g.label})` : '';
+          setConfirm({ command, label: `${a.name}${tag}` });
+          return;
+        }
+      }
+
       if (a.kind === 'lang') {
         setLang((cur) => {
           const next: Lang = cur === 'es' ? 'en' : 'es';
@@ -516,6 +726,37 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       return;
     }
     if (key.escape) {
+      // Dobles: Esc deshace. Si estoy eligiendo objetivo, vuelvo al menú del
+      // hueco. Si no (eligiendo o confirmando), retrocedo al último hueco ya
+      // decidido y lo dejo listo para rehacerlo.
+      if (doublesTurn && dblActive && battleView && !pending[activeId]) {
+        if (dblActive.targeting) {
+          setDbl({ ...dblActive, targeting: null });
+          return;
+        }
+        // Al confirmar, el propio hueco actual ya está decidido y es candidato.
+        const from = dblActive.confirming ? dblActive.chosen.length - 1 : dblActive.slot - 1;
+        let prev = -1;
+        for (let i = from; i >= 0; i--) {
+          if (dblActive.chosen[i] && dblActive.chosen[i] !== 'pass') {
+            prev = i;
+            break;
+          }
+        }
+        if (prev !== -1) {
+          const chosen = dblActive.chosen.slice();
+          const labels = dblActive.labels.slice();
+          chosen[prev] = null;
+          labels[prev] = null;
+          setDbl({ slot: prev, chosen, labels, targeting: null, confirming: false });
+        }
+        return;
+      }
+      // Singles: Esc en la confirmación vuelve al menú para cambiar la jugada.
+      if (singlesConfirm && !pending[activeId]) {
+        setConfirm(null);
+        return;
+      }
       if (challengeTo) setChallengeTo(null);
       return;
     }
@@ -548,27 +789,16 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           // ignore
         }
       } else if (msg.type === 'updatechallenges') {
+        // challengesFrom es el estado completo y autoritativo de los retos que
+        // me han enviado: lo REEMPLAZAMOS (no fusionar), así los retos que
+        // acepto, rechazo o que el rival retira desaparecen de la lista.
         try {
           const j = JSON.parse(msg.body) as {
             challengesFrom?: Record<string, string>;
           };
-          setChallenges((c) => ({ ...c, ...(j.challengesFrom ?? {}) }));
+          setChallenges(j.challengesFrom ?? {});
         } catch {
           // ignore
-        }
-      } else if (msg.type === 'pm') {
-        // Los retos entrantes llegan como PM: |pm|EMISOR|YO|/challenge FORMATO
-        const p = msg.body.split('|');
-        const sender = (p[0] ?? '').replace(/^[^A-Za-z0-9]+/, '').trim();
-        const content = p[2] ?? '';
-        if (content.startsWith('/challenge') && toID(sender) !== toID(usernameRef.current)) {
-          const format = content.slice('/challenge'.length).trim();
-          setChallenges((c) => {
-            const next = { ...c };
-            if (format) next[sender] = format;
-            else delete next[sender];
-            return next;
-          });
         }
       }
 
@@ -733,6 +963,9 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             cursor={curCursor}
             result={ended}
             armed={armed}
+            doubles={doublesCtx}
+            confirmLabel={singlesConfirm?.label ?? null}
+            sent={sent}
             width={boardW}
             lang={lang}
           />
@@ -811,13 +1044,23 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           ? L.footHelp
           : mode === 'input'
             ? L.footInput
-            : inBattle
-              ? L.footBattle(
-                  battleView && battleView.gimmicks.length > 0
-                    ? battleView.gimmicks.map((g) => g.key).join('/')
-                    : null,
-                )
-              : L.footNav}
+            : doublesTurn && dblActive
+              ? dblActive.confirming
+                ? L.footConfirm
+                : L.footDoubles(
+                    (battleView?.slots[dblActive.slot]?.gimmicks ?? [])
+                      .map((g) => g.key)
+                      .join('/') || null,
+                  )
+              : singlesConfirm
+                ? L.footConfirm
+                : inBattle
+                  ? L.footBattle(
+                      battleView && battleView.gimmicks.length > 0
+                        ? battleView.gimmicks.map((g) => g.key).join('/')
+                        : null,
+                    )
+                  : L.footNav}
       </Text>
     </Box>
   );

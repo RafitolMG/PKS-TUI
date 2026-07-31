@@ -53,6 +53,15 @@ export function hpColor(ratio: number): string {
   return 'red';
 }
 
+// Color de un stat base por su magnitud, para leer de un vistazo dónde destaca
+// una especie (verde = alto, rojo = flojo).
+export function statColor(v: number): string {
+  if (v >= 120) return 'greenBright';
+  if (v >= 90) return 'green';
+  if (v >= 60) return 'white';
+  return 'red';
+}
+
 // Etiqueta y color del multiplicador de efectividad de un movimiento.
 export function effTag(e: number): { label: string; color: string } {
   if (e === 0) return { label: '0×', color: 'gray' };

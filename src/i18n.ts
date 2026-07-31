@@ -59,10 +59,23 @@ export interface Dict {
   turn: string;
   fainted: string;
   spd: string;
+  base: string;
+  statShort: [string, string, string, string, string, string];
   waiting: string;
   teamPreview: string;
   mustSwitch: string;
   doubles: string;
+  targetFoe: string;
+  targetAlly: string;
+  chooseTarget: string;
+  slotOf: (n: number, total: number, mon: string) => string;
+  choosing: string;
+  noAction: string;
+  confirmSend: string;
+  confirmPrompt: string;
+  confirmSingle: (label: string) => string;
+  footDoubles: (mechKeys: string | null) => string;
+  footConfirm: string;
   gimmick: string;
   switchSep: string;
   cantSwitch: string;
@@ -129,10 +142,24 @@ const es: Dict = {
   turn: 'turno',
   fainted: 'debilitado',
   spd: 'Vel',
+  base: 'Base',
+  statShort: ['PS', 'At', 'Def', 'AtEsp', 'DefEsp', 'Vel'],
   waiting: 'Esperando al rival…',
   teamPreview: 'Vista previa de equipo',
   mustSwitch: '¡Debes cambiar!',
-  doubles: '(dobles: soporte limitado)',
+  doubles: 'Dobles: elige acción para cada hueco',
+  targetFoe: 'rival',
+  targetAlly: 'aliado',
+  chooseTarget: '¿A quién apunta?',
+  slotOf: (n, total, mon) => `Hueco ${n}/${total} · ${mon}`,
+  choosing: 'eligiendo…',
+  noAction: '—',
+  confirmSend: '✔ Confirmar y enviar',
+  confirmPrompt: 'Revisa las jugadas',
+  confirmSingle: (label) => `Vas a usar: ${label}`,
+  footDoubles: (mechKeys) =>
+    `↑↓ elegir · Enter · Esc atrás${mechKeys ? ` · ${mechKeys} mecánica` : ''} · ? ayuda`,
+  footConfirm: 'Enter enviar la jugada · Esc para cambiar · ? ayuda',
   gimmick: 'mecánica',
   switchSep: '── cambiar ──',
   cantSwitch: '(no puedes cambiar)',
@@ -217,10 +244,24 @@ const en: Dict = {
   turn: 'turn',
   fainted: 'fainted',
   spd: 'Spe',
+  base: 'Base',
+  statShort: ['HP', 'Atk', 'Def', 'SpA', 'SpD', 'Spe'],
   waiting: 'Waiting for opponent…',
   teamPreview: 'Team preview',
   mustSwitch: 'You must switch!',
-  doubles: '(doubles: limited support)',
+  doubles: 'Doubles: choose an action for each slot',
+  targetFoe: 'foe',
+  targetAlly: 'ally',
+  chooseTarget: 'Choose a target',
+  slotOf: (n, total, mon) => `Slot ${n}/${total} · ${mon}`,
+  choosing: 'choosing…',
+  noAction: '—',
+  confirmSend: '✔ Confirm & send',
+  confirmPrompt: 'Review your choices',
+  confirmSingle: (label) => `You'll use: ${label}`,
+  footDoubles: (mechKeys) =>
+    `↑↓ choose · Enter · Esc back${mechKeys ? ` · ${mechKeys} gimmick` : ''} · ? help`,
+  footConfirm: 'Enter sends the turn · Esc to change · ? help',
   gimmick: 'gimmick',
   switchSep: '── switch ──',
   cantSwitch: "(can't switch)",

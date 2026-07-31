@@ -1,5 +1,5 @@
 import { Battle, type Pokemon } from '@pkmn/client';
-import { Generations } from '@pkmn/data';
+import { Generations, type TypeName } from '@pkmn/data';
 import { Dex } from '@pkmn/dex';
 import { LogFormatter } from '@pkmn/view';
 import { t, type Lang } from '../i18n';
@@ -9,6 +9,16 @@ const gen9 = gens.get(9);
 
 export function createBattle(): Battle {
   return new Battle(gens);
+}
+
+// Stats base de la especie (los de wikidex): públicos, sin IVs/EVs.
+export interface BaseStats {
+  hp: number;
+  atk: number;
+  def: number;
+  spa: number;
+  spd: number;
+  spe: number;
 }
 
 export interface MonView {
@@ -25,6 +35,7 @@ export interface MonView {
   item?: string;
   ability?: string;
   types: string[];
+  baseStats?: BaseStats;
 }
 
 export interface MoveView {
@@ -40,6 +51,9 @@ export interface MoveView {
   accuracy?: number; // precisión; ausente = infalible
   priority?: number;
   desc?: string;
+  // Categoría de objetivo del movimiento (normal, adjacentFoe, self…). En
+  // dobles decide si hay que elegir a quién apuntar. Ausente en singles.
+  target?: string;
 }
 
 export interface TeamMon {
@@ -56,6 +70,7 @@ export interface TeamMon {
   ability?: string;
   tera?: string;
   types: string[];
+  baseStats?: BaseStats;
 }
 
 export interface RevealedMon {
@@ -67,11 +82,30 @@ export interface RevealedMon {
 
 interface SideView {
   name: string;
-  active?: MonView;
+  // Pokémon activos por hueco: 1 en singles, 2 en dobles. Un hueco puede estar
+  // vacío (undefined) si el bando tiene menos Pokémon que huecos.
+  active: (MonView | undefined)[];
   conditions: string[];
   revealed: RevealedMon[];
   unknown: number;
   rating?: string;
+}
+
+// Un objetivo posible de un movimiento en dobles.
+export interface TargetOption {
+  label: string; // nombre del Pokémon objetivo
+  loc: number; // posición: +1/+2 = rival, -1/-2 = tu bando
+  effect?: number; // efectividad del movimiento contra ESE objetivo
+  fainted: boolean;
+}
+
+// Decisión pendiente de un hueco activo en dobles.
+export interface SlotRequest {
+  moves: MoveView[];
+  gimmicks: Gimmick[];
+  forceSwitch: boolean; // este hueco debe cambiar (relevo tras debilitarse)
+  trapped: boolean; // no puede cambiar, pero elige movimiento
+  pass: boolean; // el hueco no decide nada: contribuye "pass" al /choose
 }
 
 // Mecánica de batalla que puedo activar este turno (tera/mega/dynamax…).
@@ -95,6 +129,9 @@ export interface BattleView {
   singles: boolean;
   gimmicks: Gimmick[];
   rated: boolean;
+  // Dobles: decisiones por hueco (vacío en singles, que usa `moves`/`gimmicks`).
+  doubles: boolean;
+  slots: SlotRequest[];
 }
 
 interface RequestPokemon {
@@ -117,7 +154,13 @@ interface RequestLike {
   active?: Array<{
     trapped?: boolean;
     maybeTrapped?: boolean;
-    moves?: Array<{ move: string; pp?: number; maxpp?: number; disabled?: boolean }>;
+    moves?: Array<{
+      move: string;
+      pp?: number;
+      maxpp?: number;
+      disabled?: boolean;
+      target?: string;
+    }>;
     canTerastallize?: string;
     canMegaEvo?: boolean;
     canDynamax?: boolean;
@@ -163,6 +206,14 @@ function speciesOf(details: string): string {
 
 function baseSpeed(name: string): number | undefined {
   return gen9.species.get(name)?.baseStats.spe;
+}
+
+// Stats base de la especie (públicos, como en wikidex). undefined si aún no se
+// conoce la especie (p. ej. un rival sin revelar).
+function baseStatsOf(name: string): BaseStats | undefined {
+  const bs = gen9.species.get(name)?.baseStats;
+  if (!bs) return undefined;
+  return { hp: bs.hp, atk: bs.atk, def: bs.def, spa: bs.spa, spd: bs.spd, spe: bs.spe };
 }
 
 // Tipos base de una especie (para el banquillo, donde solo tengo el nombre).
@@ -257,6 +308,7 @@ function monView(p: Pokemon | null, lang: Lang): MonView | undefined {
     item: itemName(p.item),
     ability: abilityName(p.ability) ?? abilityName(p.baseAbility),
     types: monTypes(p),
+    baseStats: baseStatsOf(p.speciesForme),
   };
 }
 
@@ -328,6 +380,44 @@ function sideCond(side: Battle['p1'], lang: Lang): string[] {
   return out;
 }
 
+type ReqMove = { move: string; pp?: number; maxpp?: number; disabled?: boolean; target?: string };
+
+// Efectividad contra foePoke (undefined si es de estado o no hay rival). En
+// dobles depende del objetivo, así que se pasa undefined y se calcula aparte.
+function buildMoveView(m: ReqMove, foePoke: Pokemon | null | undefined, lang: Lang): MoveView {
+  const mv = gen9.moves.get(m.move);
+  let effect: number | undefined;
+  if (foePoke && mv && mv.category !== 'Status') {
+    effect = gen9.types.totalEffectiveness(mv.type, foePoke.types);
+  }
+  return {
+    name: m.move,
+    pp: m.pp ?? 0,
+    maxpp: m.maxpp ?? 0,
+    disabled: Boolean(m.disabled),
+    effect,
+    type: mv?.type,
+    category: mv ? (CATEGORY_LABEL[lang][mv.category] ?? mv.category) : undefined,
+    power: mv && mv.category !== 'Status' && mv.basePower > 0 ? mv.basePower : undefined,
+    accuracy: mv && mv.accuracy !== true ? mv.accuracy : undefined,
+    priority: mv?.priority,
+    desc: mv ? mv.shortDesc || mv.desc || undefined : undefined,
+    target: m.target ?? mv?.target,
+  };
+}
+
+// Mecánicas activables de un hueco (tera/mega/ultra/dynamax), como sufijo del
+// /choose. Cada una con su tecla para armarla.
+function slotGimmicks(act: NonNullable<RequestLike['active']>[number] | undefined): Gimmick[] {
+  const g: Gimmick[] = [];
+  if (act?.canTerastallize)
+    g.push({ key: 't', keyword: 'terastallize', label: `Tera ${act.canTerastallize}` });
+  if (act?.canMegaEvo) g.push({ key: 'm', keyword: 'mega', label: 'Mega' });
+  if (act?.canUltraBurst) g.push({ key: 'u', keyword: 'ultra', label: 'Ultra Burst' });
+  if (act?.canDynamax) g.push({ key: 'd', keyword: 'dynamax', label: 'Dynamax' });
+  return g;
+}
+
 export function snapshot(
   battle: Battle,
   myId: string | undefined,
@@ -355,66 +445,78 @@ export function snapshot(
       ability: abilityName(p.ability) ?? abilityName(p.baseAbility),
       tera: p.teraType,
       types: speciesTypes(name),
+      baseStats: baseStatsOf(name),
     };
   });
 
-  // De mi Pokémon activo conozco la build entera por el request; la uso para
-  // rellenar velocidad, objeto y habilidad aunque aún no se hayan revelado.
-  const meReq = reqTeam.find((p) => p.active);
-  const meMon = monView(me.active[0], lang);
-  if (meMon) {
-    meMon.speed = meReq?.stats?.spe;
-    meMon.item = itemName(meReq?.item) ?? meMon.item;
-    meMon.ability =
-      abilityName(meReq?.ability) ?? abilityName(meReq?.baseAbility) ?? meMon.ability;
-  }
-  const foeMon = monView(foe.active[0], lang);
-  if (foeMon) {
-    foeMon.speedRange = speedRange(
-      foeMon.name,
-      foeMon.level,
-      battle.tier,
-      foe.active[0]?.nature,
-    );
-  }
-
-  // Efectividad de cada movimiento (de ataque) contra los tipos del rival.
-  const foePoke = foe.active[0];
-  const moves: MoveView[] = (request?.active?.[0]?.moves ?? []).map((m) => {
-    const mv = gen9.moves.get(m.move);
-    let effect: number | undefined;
-    if (foePoke && mv && mv.category !== 'Status') {
-      effect = gen9.types.totalEffectiveness(mv.type, foePoke.types);
+  // De mis Pokémon activos conozco la build entera por el request; la uso para
+  // rellenar velocidad, objeto y habilidad aunque aún no se hayan revelado. En
+  // dobles hay dos activos, uno por hueco.
+  const meActiveReqs = reqTeam.filter((p) => p.active);
+  const meActive: (MonView | undefined)[] = me.active.map((p, i) => {
+    const mon = monView(p ?? null, lang);
+    if (mon) {
+      const r = meActiveReqs[i];
+      mon.speed = r?.stats?.spe ?? mon.speed;
+      mon.item = itemName(r?.item) ?? mon.item;
+      mon.ability = abilityName(r?.ability) ?? abilityName(r?.baseAbility) ?? mon.ability;
     }
-    return {
-      name: m.move,
-      pp: m.pp ?? 0,
-      maxpp: m.maxpp ?? 0,
-      disabled: Boolean(m.disabled),
-      effect,
-      type: mv?.type,
-      category: mv ? (CATEGORY_LABEL[lang][mv.category] ?? mv.category) : undefined,
-      power: mv && mv.category !== 'Status' && mv.basePower > 0 ? mv.basePower : undefined,
-      accuracy: mv && mv.accuracy !== true ? mv.accuracy : undefined,
-      priority: mv?.priority,
-      desc: mv ? mv.shortDesc || mv.desc || undefined : undefined,
-    };
+    return mon;
   });
+  const foeActive: (MonView | undefined)[] = foe.active.map((p) => {
+    const mon = monView(p ?? null, lang);
+    if (mon) {
+      mon.speedRange = speedRange(mon.name, mon.level, battle.tier, p?.nature);
+    }
+    return mon;
+  });
+
+  // Menú de acciones de singles: los movimientos del único activo, con su
+  // efectividad contra el rival. En dobles esto se sustituye por `slots`.
+  const foePoke = foe.active[0];
+  const moves: MoveView[] = (request?.active?.[0]?.moves ?? []).map((m) =>
+    buildMoveView(m, foePoke, lang),
+  );
 
   const fs = request?.forceSwitch;
   const forceSwitch = Array.isArray(fs) ? fs.some(Boolean) : Boolean(fs);
   const act = request?.active?.[0];
   const trapped = Boolean(act?.trapped);
   const teamPreview = Boolean(request?.teamPreview);
+  const singles = battle.gameType === 'singles';
 
-  // Mecánicas que puedo activar este turno: se aplican como sufijo del /choose.
-  const gimmicks: Gimmick[] = [];
-  if (act?.canTerastallize)
-    gimmicks.push({ key: 't', keyword: 'terastallize', label: `Tera ${act.canTerastallize}` });
-  if (act?.canMegaEvo) gimmicks.push({ key: 'm', keyword: 'mega', label: 'Mega' });
-  if (act?.canUltraBurst)
-    gimmicks.push({ key: 'u', keyword: 'ultra', label: 'Ultra Burst' });
-  if (act?.canDynamax) gimmicks.push({ key: 'd', keyword: 'dynamax', label: 'Dynamax' });
+  // Mecánicas que puedo activar este turno (singles): sufijo del /choose.
+  const gimmicks = slotGimmicks(act);
+
+  // Dobles: una decisión por hueco activo. Del request de movimientos salen los
+  // movimientos y mecánicas de cada hueco; del de relevo (forceSwitch como
+  // array), qué huecos deben cambiar. Los huecos que no deciden pasan ("pass").
+  const slots: SlotRequest[] = [];
+  if (request?.active) {
+    request.active.forEach((a, i) => {
+      // Un hueco con el activo debilitado y sin relevo posible sigue listando
+      // sus movimientos en el request, pero NO puede actuar: debe pasar. Si no,
+      // el motor rechaza el turno ("más elecciones que Pokémon sanos").
+      const activeMon = meActiveReqs[i];
+      const fainted = activeMon ? parseCondition(activeMon.condition ?? '').fainted : false;
+      if (!a?.moves || fainted) {
+        slots.push({ moves: [], gimmicks: [], forceSwitch: false, trapped: false, pass: true });
+        return;
+      }
+      slots.push({
+        moves: a.moves.map((m) => buildMoveView(m, undefined, lang)),
+        gimmicks: slotGimmicks(a),
+        forceSwitch: false,
+        trapped: Boolean(a.trapped),
+        pass: false,
+      });
+    });
+  } else if (Array.isArray(fs)) {
+    for (const needs of fs) {
+      const must = Boolean(needs);
+      slots.push({ moves: [], gimmicks: [], forceSwitch: must, trapped: false, pass: !must });
+    }
+  }
 
   // Mi equipo lo conozco entero (del request); del rival solo lo revelado.
   // me.team solo lista los que saqué al campo: eso es lo que el rival ha visto.
@@ -435,7 +537,7 @@ export function snapshot(
     turn: battle.turn,
     me: {
       name: me.name || 'Tú',
-      active: meMon,
+      active: meActive,
       conditions: sideCond(me, lang),
       revealed: meRevealed,
       unknown: 0,
@@ -443,7 +545,7 @@ export function snapshot(
     },
     foe: {
       name: foe.name || 'Rival',
-      active: foeMon,
+      active: foeActive,
       conditions: sideCond(foe, lang),
       revealed: foeRevealed,
       unknown: foeUnknown,
@@ -463,14 +565,16 @@ export function snapshot(
     forceSwitch,
     canSwitch: forceSwitch || (!!request?.active && !trapped),
     teamPreview,
-    singles: battle.gameType === 'singles',
+    singles,
     gimmicks,
     rated: Boolean(battle.rated),
+    doubles: !singles,
+    slots,
   };
 }
 
 export interface Action {
-  kind: 'move' | 'switch' | 'search' | 'toggle' | 'challenge' | 'login' | 'logout' | 'lang';
+  kind: 'move' | 'switch' | 'search' | 'toggle' | 'challenge' | 'login' | 'logout' | 'lang' | 'target';
   name: string;
   detail: string;
   command: string;
@@ -480,6 +584,7 @@ export interface Action {
   ability?: string;
   tera?: string;
   types?: string[];
+  baseStats?: BaseStats;
   status?: string;
   effect?: number;
   type?: string;
@@ -488,6 +593,12 @@ export interface Action {
   accuracy?: number;
   priority?: number;
   desc?: string;
+  target?: string;
+  // Dobles: trozo de elección de este hueco (`move 1`, `switch 3`, con objetivo
+  // ya añadido si aplica). El /choose final une los de cada hueco con comas.
+  choice?: string;
+  // Dobles: el movimiento necesita elegir objetivo antes de confirmarse.
+  needsTarget?: boolean;
 }
 
 // Menú unificado: primero los movimientos, luego los cambios disponibles.
@@ -534,11 +645,139 @@ export function buildActions(view: BattleView, lang: Lang): Action[] {
         ability: t.ability,
         tera: t.tera,
         types: t.types,
+        baseStats: t.baseStats,
         status: t.status,
       });
     }
   }
   return actions;
+}
+
+// --- Dobles: elección hueco a hueco ---
+
+// Movimientos que necesitan que el jugador elija a quién apuntan (el resto
+// afectan a un área fija: a sí mismo, a todos los rivales, al bando…).
+const CHOOSE_TARGET = new Set([
+  'normal',
+  'any',
+  'adjacentFoe',
+  'adjacentAlly',
+  'adjacentAllyOrSelf',
+]);
+
+export function moveNeedsTarget(target?: string): boolean {
+  return target ? CHOOSE_TARGET.has(target) : false;
+}
+
+// Objetivos válidos (vivos) de un movimiento en dobles. Posiciones: rival +1/+2,
+// tu bando -1/-2. Ataques a un rival; apoyos al aliado (o a uno mismo).
+export function moveTargets(view: BattleView, slotIdx: number, target?: string): TargetOption[] {
+  const opts: TargetOption[] = [];
+  const hitsFoe = target === 'normal' || target === 'any' || target === 'adjacentFoe';
+  const hitsAlly = target === 'adjacentAlly' || target === 'adjacentAllyOrSelf';
+  const hitsSelf = target === 'adjacentAllyOrSelf';
+  if (hitsFoe) {
+    view.foe.active.forEach((m, j) => {
+      if (m && !m.fainted) opts.push({ label: m.name, loc: j + 1, fainted: false });
+    });
+  }
+  if (hitsAlly) {
+    view.me.active.forEach((m, j) => {
+      if (!m || m.fainted) return;
+      if (j === slotIdx && !hitsSelf) return; // el propio hueco solo si el mov. lo permite
+      opts.push({ label: m.name, loc: -(j + 1), fainted: false });
+    });
+  }
+  return opts;
+}
+
+// Acciones de un hueco: sus movimientos (o solo cambios si es relevo forzado),
+// excluyendo el banquillo ya usado por el otro hueco este turno.
+export function buildSlotActions(
+  view: BattleView,
+  slotIdx: number,
+  usedSwitch: Set<number>,
+  lang: Lang,
+): Action[] {
+  const slot = view.slots[slotIdx];
+  if (!slot) return [];
+  const actions: Action[] = [];
+  if (!slot.forceSwitch) {
+    slot.moves.forEach((m, i) => {
+      actions.push({
+        kind: 'move',
+        name: m.name,
+        detail: `${m.pp}/${m.maxpp}`,
+        command: '',
+        choice: `move ${i + 1}`,
+        needsTarget: moveNeedsTarget(m.target),
+        disabled: m.disabled,
+        type: m.type,
+        category: m.category,
+        power: m.power,
+        accuracy: m.accuracy,
+        priority: m.priority,
+        desc: m.desc,
+        target: m.target,
+      });
+    });
+  }
+  if (slot.forceSwitch || !slot.trapped) {
+    for (const tm of view.team) {
+      if (tm.active || tm.fainted) continue;
+      actions.push({
+        kind: 'switch',
+        name: tm.name,
+        detail: tm.speed != null ? `${tm.hp}/${tm.maxhp} v${tm.speed}` : `${tm.hp}/${tm.maxhp}`,
+        command: '',
+        choice: `switch ${tm.index}`,
+        disabled: usedSwitch.has(tm.index),
+        moves: tm.moves,
+        item: tm.item,
+        ability: tm.ability,
+        tera: tm.tera,
+        types: tm.types,
+        baseStats: tm.baseStats,
+        status: tm.status,
+      });
+    }
+  }
+  return actions;
+}
+
+// Objetivos de un movimiento ya elegido: cada opción trae el `move N loc`
+// completo y la efectividad contra ese objetivo.
+export function buildTargetActions(
+  view: BattleView,
+  slotIdx: number,
+  move: Action,
+  lang: Lang,
+): Action[] {
+  const L = t(lang);
+  const mv = gen9.moves.get(move.name);
+  return moveTargets(view, slotIdx, move.target).map((tgt) => {
+    const targetTypes =
+      tgt.loc > 0 ? view.foe.active[tgt.loc - 1]?.types : view.me.active[-tgt.loc - 1]?.types;
+    let effect: number | undefined;
+    if (mv && mv.category !== 'Status' && targetTypes) {
+      effect = gen9.types.totalEffectiveness(mv.type, targetTypes as TypeName[]);
+    }
+    return {
+      kind: 'target',
+      name: tgt.label,
+      detail: tgt.loc > 0 ? L.targetFoe : L.targetAlly,
+      command: '',
+      choice: `${move.choice} ${tgt.loc}`,
+      disabled: false,
+      effect,
+      type: move.type,
+    };
+  });
+}
+
+// Une las elecciones de cada hueco en un único comando /choose para el turno.
+export function combineChoice(perSlot: (string | null)[]): string {
+  return `/choose ${perSlot.map((c) => c ?? 'pass').join(', ')}`;
 }
 
 // Los mensajes |raw| (p.ej. el cambio de ELO al final) son HTML; los pasamos a

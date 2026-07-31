@@ -1,0 +1,66 @@
+# Maintainer: Rafa <rmolinag2002@gmail.com>
+#
+# Paquete AUR (VCS) que compila PKS-TUI desde el repositorio y deja el comando
+# `pks-tui` en el PATH. Para publicarlo en el AUR:
+#
+#   1. Crea el repo AUR:  git clone ssh://aur@aur.archlinux.org/pks-tui-git.git
+#   2. Copia este PKGBUILD dentro.
+#   3. makepkg --printsrcinfo > .SRCINFO
+#   4. git add PKGBUILD .SRCINFO && git commit && git push
+#
+# Para probarlo en local:  cd packaging && makepkg -si
+
+pkgname=pks-tui-git
+_pkgname=pks-tui
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc="TUI para Pokémon Showdown (Ink + @pkmn)"
+arch=('any')
+url="https://github.com/RafitolMG/PKS-TUI"
+license=('GPL-3.0-or-later')
+depends=('nodejs>=20')
+makedepends=('npm' 'git')
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+source=("git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$srcdir/PKS-TUI"
+  # <version de package.json>.r<nº de commits>.g<hash corto>
+  printf "%s.r%s.g%s" \
+    "$(node -p "require('./package.json').version")" \
+    "$(git rev-list --count HEAD)" \
+    "$(git rev-parse --short HEAD)"
+}
+
+build() {
+  cd "$srcdir/PKS-TUI"
+  npm ci
+  npm run build
+}
+
+package() {
+  cd "$srcdir/PKS-TUI"
+  local dest="$pkgdir/usr/lib/$_pkgname"
+
+  # El bundle ejecutable (ESM, resuelve sus dependencias desde el node_modules
+  # de al lado en /usr/lib/pks-tui).
+  install -Dm755 dist/pks-tui.mjs "$dest/dist/pks-tui.mjs"
+
+  # Solo dependencias de runtime (sin dev ni opcionales nativas), para que el
+  # paquete siga siendo arch=any.
+  npm ci --omit=dev --omit=optional
+  cp -r node_modules "$dest/"
+
+  # Lanzador en el PATH: escribes `pks-tui` en cualquier terminal.
+  install -d "$pkgdir/usr/bin"
+  cat > "$pkgdir/usr/bin/$_pkgname" <<EOF
+#!/bin/sh
+exec node "/usr/lib/$_pkgname/dist/pks-tui.mjs" "\$@"
+EOF
+  chmod 755 "$pkgdir/usr/bin/$_pkgname"
+
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$_pkgname/LICENSE"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$_pkgname/README.md"
+}
