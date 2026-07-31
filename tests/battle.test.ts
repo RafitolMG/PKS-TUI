@@ -169,3 +169,34 @@ describe('snapshot desde el protocolo (integración)', () => {
     ]);
   });
 });
+
+// Regresión del bug que cazó el e2e: en dobles, un hueco cuyo activo está
+// debilitado y sin relevo sigue listando sus movimientos en el request, pero
+// debe pasar (si no, el motor rechaza el turno).
+describe('hueco con el activo debilitado pasa (regresión)', () => {
+  const request = parseRequest(
+    JSON.stringify({
+      active: [
+        { moves: [{ move: 'Tackle', id: 'tackle', pp: 10, maxpp: 10, target: 'normal' }] },
+        { moves: [{ move: 'Ember', id: 'ember', pp: 10, maxpp: 10, target: 'normal' }] },
+      ],
+      side: {
+        id: 'p1',
+        name: 'P1',
+        pokemon: [
+          { ident: 'p1: Pikachu', details: 'Pikachu, L50', condition: '100/100', active: true },
+          { ident: 'p1: Charmander', details: 'Charmander, L50', condition: '0 fnt', active: true },
+        ],
+      },
+    }),
+  );
+  const battle = createBattle();
+  for (const l of ['|player|p1|P1|1|', '|gametype|doubles', '|gen|9', '|start']) battle.add(l);
+  const view = snapshot(battle, 'p1', request, 'es');
+
+  it('el hueco vivo decide y el debilitado queda como pass', () => {
+    expect(view.slots).toHaveLength(2);
+    expect(view.slots[0].pass).toBe(false);
+    expect(view.slots[1].pass).toBe(true);
+  });
+});

@@ -30,13 +30,15 @@ export interface DriveResult {
   maxMyActive: number; // máximo de activos míos a la vez (≥2 confirma dobles)
   combinedChoices: number; // elecciones con coma (dos huecos)
   targetedChoices: number; // elecciones con objetivo explícito (move N loc)
+  forcedEnd: boolean; // se forzó el fin por el salvavidas (se atascó)
 }
 
 export async function driveVsRandom(formatid: string, seed: number[]): Promise<DriveResult> {
   const streams = BattleStreams.getPlayerStreams(new BattleStreams.BattleStream());
-  // Sembramos también el AI rival para que la batalla sea 100% reproducible.
   const p2 = new RandomPlayerAI(streams.p2, { seed: seed.map((n) => n + 1) as [number, number, number, number] });
-  void p2.start();
+  // Esperamos también a que el bucle del AI rival termine, para no dejar handles
+  // colgando entre batallas del mismo proceso.
+  const p2done = p2.start();
 
   const battle = createBattle();
   let myId: string | undefined;
@@ -51,6 +53,7 @@ export async function driveVsRandom(formatid: string, seed: number[]): Promise<D
     maxMyActive: 0,
     combinedChoices: 0,
     targetedChoices: 0,
+    forcedEnd: false,
   };
 
   // Decide la jugada del turno con la lógica de la TUI. Prefiere movimiento;
@@ -137,7 +140,7 @@ export async function driveVsRandom(formatid: string, seed: number[]): Promise<D
           break;
         }
         try {
-          void streams.p1.write(cmd);
+          await streams.p1.write(cmd);
         } catch {
           // stream cerrado (batalla terminada)
         }
@@ -154,10 +157,24 @@ export async function driveVsRandom(formatid: string, seed: number[]): Promise<D
     }
   })();
 
+  // Salvavidas: la interacción async de los tres streams es no determinista y
+  // en raras ocasiones se atasca. Si tarda demasiado, forzamos el fin de la
+  // batalla para que la prueba nunca cuelgue.
+  const guard = setTimeout(() => {
+    stop = true;
+    result.forcedEnd = true;
+    try {
+      void streams.omniscient.write('>forcetie');
+    } catch {
+      // stream ya cerrado
+    }
+  }, 12000);
+
   await streams.omniscient.write(
     `>start {"formatid":"${formatid}","seed":[${seed.join(',')}]}\n` +
       `>player p1 {"name":"P1"}\n>player p2 {"name":"P2"}`,
   );
-  await Promise.all([p1reader, omniReader]);
+  await Promise.all([p1reader, omniReader, p2done]);
+  clearTimeout(guard);
   return result;
 }
