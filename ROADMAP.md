@@ -102,12 +102,15 @@ competitivo quedan fuera. Es el mayor desbloqueo del proyecto.
 
 ---
 
-## v0.4.0 «Sala y comunidad»
+## v0.4.0 «Sala y comunidad» ✅ (implementada)
 
 > Objetivo: usar la parte social de Showdown, no solo jugar.
 
-**Por qué ahora**: hoy hay chat de sala, pero no privados ni presencia. Es media
-razón por la que la gente abre Showdown.
+Estado: **completada**. Mensajes privados como salas de conversación, lista de
+usuarios por sala (con navegación para retar/MP), unirse a salas por nombre y
+avisos con la campana del terminal (tu turno / reto / MP), configurables y
+persistidos. Cubierto con tests unit, de render y de integración de la App.
+Falta solo etiquetar la versión.
 
 ### Tareas
 - **Mensajes privados (PM)**: recibir y enviar PM; cada conversación es una

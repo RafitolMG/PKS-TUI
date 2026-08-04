@@ -71,9 +71,11 @@ Objetivo: tener una versión estable a la que apuntar en vez de `HEAD`.
 La planificación completa de aquí a la v1.0 (versiones con nombre, tareas con
 criterio de aceptación, arquitectura y pruebas) está en [`ROADMAP.md`](ROADMAP.md).
 
-**v0.3.0 «Equipos»** ya está implementada (módulo de equipos, cableado en
-buscar/retar/aceptar, pantalla de gestión y reordenar en team preview, con
-tests unit/interfaz/e2e). Falta etiquetar `v0.3.0`.
+Ya implementadas (falta etiquetar sus versiones):
+- **v0.3.0 «Equipos»**: módulo de equipos, cableado en buscar/retar/aceptar,
+  pantalla de gestión y reordenar en team preview.
+- **v0.4.0 «Sala y comunidad»**: mensajes privados, lista de usuarios, unirse a
+  salas por nombre y avisos con la campana.
 
-Siguiente hito: **v0.4.0 «Sala y comunidad»** (PM, lista de usuarios,
-notificaciones). Ver el detalle en el ROADMAP.
+Siguiente hito: **v0.5.0 «Espectador y repeticiones»** (espectar batallas,
+destacadas, guardar/cargar replays). Ver el detalle en el ROADMAP.
