@@ -33,6 +33,7 @@ export interface Dict {
   logout: (account: string) => string;
   challengeUser: string;
   pmUser: string;
+  joinRoom: string;
   usersTitle: string;
   usersHint: string;
   userChallenge: (user: string) => string;
@@ -66,6 +67,7 @@ export interface Dict {
   // Entrada y pies de página
   promptChallenge: string;
   promptPm: string;
+  promptJoin: string;
   promptUser: string;
   promptPass: string;
   inputHintType: string;
@@ -144,6 +146,7 @@ const es: Dict = {
   logout: (account) => `Cerrar sesión (${account})`,
   challengeUser: '＋ Retar a un usuario…',
   pmUser: '✉ Enviar un MP…',
+  joinRoom: '＃ Unirse a una sala…',
   usersTitle: 'USUARIOS',
   usersHint: 'Enter: retar o MP',
   userChallenge: (user) => `⚔ Retar a ${user}`,
@@ -175,6 +178,7 @@ const es: Dict = {
 
   promptChallenge: 'Retar a: ',
   promptPm: 'MP a: ',
+  promptJoin: 'Sala: ',
   promptUser: 'Usuario: ',
   promptPass: 'Contraseña: ',
   inputHintType: '❯ (Tab para escribir)',
@@ -272,6 +276,7 @@ const en: Dict = {
   logout: (account) => `Log out (${account})`,
   challengeUser: '＋ Challenge a user…',
   pmUser: '✉ Send a PM…',
+  joinRoom: '＃ Join a room…',
   usersTitle: 'USERS',
   usersHint: 'Enter: challenge or PM',
   userChallenge: (user) => `⚔ Challenge ${user}`,
@@ -303,6 +308,7 @@ const en: Dict = {
 
   promptChallenge: 'Challenge: ',
   promptPm: 'PM to: ',
+  promptJoin: 'Room: ',
   promptUser: 'User: ',
   promptPass: 'Password: ',
   inputHintType: '❯ (Tab to type)',

@@ -239,6 +239,13 @@ export function buildHomeItems(
       disabled: false,
     });
     items.push({
+      kind: 'join',
+      name: L.joinRoom,
+      detail: '',
+      command: 'join:',
+      disabled: false,
+    });
+    items.push({
       kind: 'teams',
       name: L.teamsMenu,
       detail: '',
@@ -350,7 +357,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   const [challenges, setChallenges] = useState<Record<string, string>>({});
   const [challengeTo, setChallengeTo] = useState<string | null>(null);
   const [inputPurpose, setInputPurpose] = useState<
-    'command' | 'challenge' | 'login-user' | 'login-pass' | 'pm-user'
+    'command' | 'challenge' | 'login-user' | 'login-pass' | 'pm-user' | 'join-room'
   >('command');
   // Nombre legible (con su rango quitado) de cada conversación privada, por id
   // de sala, para la etiqueta de la pestaña.
@@ -405,6 +412,9 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   activeIdRef.current = activeId;
   // Usuarios que ya me habían retado, para avisar solo de retos nuevos.
   const challengeKeysRef = useRef<Set<string>>(new Set());
+  // Sala a la que acabo de pedir unirme, para enfocarla cuando el servidor la
+  // abra.
+  const pendingJoinRef = useRef<string | null>(null);
 
   // Campana del terminal. No suena si los avisos están desactivados, ni cuando
   // el aviso es de la sala que ya estás mirando (sería ruido).
@@ -714,6 +724,18 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           else setMode('nav');
           return;
         }
+        if (inputPurpose === 'join-room') {
+          const room = buffer.trim();
+          setInputPurpose('command');
+          setBuffer('');
+          setMode('nav');
+          if (room) {
+            const id = toID(room);
+            pendingJoinRef.current = id; // enfocarla cuando el servidor la abra
+            connection.send(`/join ${id}`, '');
+          }
+          return;
+        }
         if (inputPurpose === 'login-user') {
           const user = buffer.trim();
           setBuffer('');
@@ -931,6 +953,12 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       }
       if (a.kind === 'pm') {
         setInputPurpose('pm-user');
+        setMode('input');
+        setBuffer('');
+        return;
+      }
+      if (a.kind === 'join') {
+        setInputPurpose('join-room');
         setMode('input');
         setBuffer('');
         return;
@@ -1154,6 +1182,12 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           messages: { ...prev.messages, [id]: capped },
         };
       });
+
+      // Enfocar la sala que pedí unirme, en cuanto el servidor la abre.
+      if (id === pendingJoinRef.current) {
+        pendingJoinRef.current = null;
+        setActiveId(id);
+      }
 
       if (id.startsWith('battle-')) {
         let entry = battles.current.get(id);
@@ -1405,11 +1439,13 @@ export function App({ connection }: { connection: ShowdownConnection }) {
                   ? L.promptChallenge
                   : inputPurpose === 'pm-user'
                     ? L.promptPm
-                    : inputPurpose === 'login-user'
-                      ? L.promptUser
-                      : inputPurpose === 'login-pass'
-                        ? L.promptPass
-                        : '❯ '}
+                    : inputPurpose === 'join-room'
+                      ? L.promptJoin
+                      : inputPurpose === 'login-user'
+                        ? L.promptUser
+                        : inputPurpose === 'login-pass'
+                          ? L.promptPass
+                          : '❯ '}
               </Text>
               <Box flexGrow={1}>
                 <Text wrap="truncate-start">
