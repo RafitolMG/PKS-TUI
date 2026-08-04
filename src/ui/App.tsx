@@ -3,7 +3,16 @@ import { Box, Text, useApp, useInput, useStdout } from 'ink';
 import type { Battle } from '@pkmn/client';
 import type { ConnectionStatus, ShowdownConnection } from '../net/connection';
 import { clearSession, loadSession, saveSession, type Session } from '../net/session';
-import { parseLine, pmRoom, routeOf, type ParsedMessage } from '../protocol/message';
+import {
+  applyUserEvent,
+  parseLine,
+  pmRoom,
+  routeOf,
+  sortUsers,
+  stripRank,
+  USER_EVENTS,
+  type ParsedMessage,
+} from '../protocol/message';
 import {
   buildActions,
   buildSlotActions,
@@ -25,6 +34,7 @@ import type { LogFormatter } from '@pkmn/view';
 import { styleLogLine } from '../battle/logstyle';
 import { BattleBoard, type DoublesCtx } from './BattleBoard';
 import { ChatLog } from './ChatLog';
+import { UserList } from './UserList';
 import { Home } from './Home';
 import { TeamsScreen } from './TeamsScreen';
 import { HelpPanel, Panel } from './theme';
@@ -345,6 +355,9 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   // Nombre legible (con su rango quitado) de cada conversación privada, por id
   // de sala, para la etiqueta de la pestaña.
   const [pmNames, setPmNames] = useState<Record<string, string>>({});
+  // Usuarios por sala de chat y, si hay uno seleccionado, su submenú de acción.
+  const [roomUsers, setRoomUsers] = useState<Record<string, string[]>>({});
+  const [userMenu, setUserMenu] = useState<string | null>(null);
   const [account, setAccount] = useState<string | null>(
     loadSession()?.username ?? null,
   );
@@ -477,6 +490,24 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         }))
     : [];
 
+  // Sala de chat (no global, ni batalla, ni MP): navegable por su lista de
+  // usuarios y, al elegir uno, su submenú de retar/MP.
+  const isChatRoom =
+    activeId !== GLOBAL_ROOM && !activeId.startsWith('battle-') && !activeId.startsWith('pm-');
+  const chatUsers = isChatRoom ? sortUsers(roomUsers[activeId] ?? []) : [];
+  const chatActions: Action[] = userMenu
+    ? [
+        { kind: 'search', name: L.userChallenge(stripRank(userMenu)), detail: '', command: 'userchallenge', disabled: false },
+        { kind: 'search', name: L.userPm(stripRank(userMenu)), detail: '', command: 'userpm', disabled: false },
+      ]
+    : chatUsers.map((u) => ({
+        kind: 'search' as const,
+        name: stripRank(u),
+        detail: '',
+        command: `user:${u}`,
+        disabled: false,
+      }));
+
   const actions =
     doublesTurn && dblActive && battleView
       ? dblActive.confirming
@@ -494,7 +525,9 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             ? teamPick
               ? pickActions
               : buildHomeItems(formats, searching, expanded, challenges, challengeTo, account, lang, teamFormats, notify)
-            : [];
+            : isChatRoom
+              ? chatActions
+              : [];
   const curCursor = effectiveCursor(actions, cursor);
 
   const doublesCtx: DoublesCtx | null =
@@ -525,6 +558,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     setChallengeTo(null);
     setTeamPick(null);
     setTeamsOpen(false);
+    setUserMenu(null);
   }, [activeId]);
 
   // Al empezar un turno / relevo / preview se reinicia la elección pendiente
@@ -706,7 +740,8 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         return;
       }
       if (key.tab) {
-        if (isNavRoom(activeId)) setMode('nav');
+        // En salas de chat, nav sirve para recorrer la lista de usuarios.
+        setMode('nav');
         return;
       }
       if (key.escape) {
@@ -900,6 +935,25 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         setBuffer('');
         return;
       }
+      // Lista de usuarios: elegir uno abre su submenú; retar o enviarle un MP.
+      if (a.command.startsWith('user:')) {
+        setUserMenu(a.command.slice('user:'.length));
+        setCursor(0);
+        return;
+      }
+      if (a.command === 'userchallenge' && userMenu) {
+        const u = stripRank(userMenu);
+        setUserMenu(null);
+        setActiveId(GLOBAL_ROOM);
+        setChallengeTo(u);
+        setMode('nav');
+        return;
+      }
+      if (a.command === 'userpm' && userMenu) {
+        openPm(stripRank(userMenu));
+        setUserMenu(null);
+        return;
+      }
       if (a.kind === 'login') {
         setInputPurpose('login-user');
         setMode('input');
@@ -971,6 +1025,13 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         setCursor(0);
         return;
       }
+      // Chat: Esc cierra el submenú del usuario o, si no, vuelve a escribir.
+      if (isChatRoom) {
+        if (userMenu) setUserMenu(null);
+        else setMode('input');
+        setCursor(0);
+        return;
+      }
       // Team preview: Esc quita el último Pokémon del orden que estoy armando.
       if (teamPreviewTurn && teamOrder.length > 0) {
         setTeamOrder((o) => o.slice(0, -1));
@@ -1034,6 +1095,15 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         // Aviso solo si el MP es entrante (no el eco de lo que envío yo).
         const from = msg.body.split('|')[0] ?? '';
         if (toID(from) !== toID(usernameRef.current)) bell(id);
+      }
+
+      // Lista de usuarios de la sala: alta inicial, entradas, salidas y cambios
+      // de nombre.
+      if (USER_EVENTS.has(msg.type) && id !== GLOBAL_ROOM) {
+        setRoomUsers((r) => ({
+          ...r,
+          [id]: applyUserEvent(r[id] ?? [], msg.type, msg.body),
+        }));
       }
 
       if (msg.type === 'formats') {
@@ -1293,14 +1363,36 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           />
         </Box>
       ) : (
-        <Box
-          flexDirection="column"
-          borderStyle="round"
-          borderColor="gray"
-          paddingX={1}
-          minHeight={logLines}
-        >
-          <ChatLog messages={messages} lines={logLines} />
+        <Box flexDirection="row" minHeight={logLines}>
+          <Box
+            flexDirection="column"
+            borderStyle="round"
+            borderColor="gray"
+            paddingX={1}
+            flexGrow={1}
+            minHeight={logLines}
+          >
+            <ChatLog messages={messages} lines={logLines} />
+          </Box>
+          {isChatRoom && userMenu ? (
+            <Panel title={stripRank(userMenu)} titleColor="cyan" width={24} minHeight={logLines}>
+              {chatActions.map((a, i) => (
+                <Text key={i} color={i === curCursor ? 'cyan' : undefined} bold={i === curCursor}>
+                  {i === curCursor ? '▶ ' : '  '}
+                  {a.name}
+                </Text>
+              ))}
+            </Panel>
+          ) : isChatRoom ? (
+            <UserList
+              users={chatUsers}
+              cursor={curCursor}
+              active={mode === 'nav'}
+              width={24}
+              height={logLines}
+              lang={lang}
+            />
+          ) : null}
         </Box>
       )}
 

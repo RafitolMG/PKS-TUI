@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { parseLine, parsePm, pmRoom, routeOf, stripRank } from '../src/protocol/message';
+import {
+  applyUserEvent,
+  parseLine,
+  parsePm,
+  pmRoom,
+  routeOf,
+  sortUsers,
+  stripRank,
+  usersFromList,
+} from '../src/protocol/message';
 import { parseFormats, toID } from '../src/protocol/formats';
 import { parseRequest, stripHtml } from '../src/battle/battle';
 
@@ -73,6 +82,36 @@ describe('mensajes privados', () => {
     expect(pmRoom(' Rafa| Yo|hola', 'Yo')).toEqual({ id: 'pm-rafa', name: 'Rafa' });
     // El eco de lo que envío yo cae en la MISMA sala.
     expect(pmRoom(' Yo| Rafa|hola', 'Yo')).toEqual({ id: 'pm-rafa', name: 'Rafa' });
+  });
+});
+
+describe('lista de usuarios', () => {
+  it('usersFromList salta el número inicial', () => {
+    expect(usersFromList('3, Yo,+Rafa,@Mod')).toEqual([' Yo', '+Rafa', '@Mod']);
+  });
+
+  it('aplica alta, entrada, salida y cambio de nombre', () => {
+    let u = applyUserEvent([], 'users', '2, Yo,+Rafa');
+    expect(u).toEqual([' Yo', '+Rafa']);
+    u = applyUserEvent(u, 'j', ' Ana');
+    expect(u).toContain(' Ana');
+    // No duplica al que ya está (aunque cambie el rango).
+    u = applyUserEvent(u, 'J', '+Ana');
+    expect(u.filter((x) => stripRank(x) === 'Ana')).toHaveLength(1);
+    u = applyUserEvent(u, 'l', 'rafa');
+    expect(u.some((x) => stripRank(x).toLowerCase() === 'rafa')).toBe(false);
+    u = applyUserEvent(u, 'n', ' AnaNueva|ana');
+    expect(u.some((x) => stripRank(x) === 'AnaNueva')).toBe(true);
+    expect(u.some((x) => stripRank(x) === 'Ana')).toBe(false);
+  });
+
+  it('sortUsers pone al staff arriba y ordena por nombre', () => {
+    expect(sortUsers([' zoe', '@Mod', ' ana', '+Bob'])).toEqual([
+      '@Mod',
+      '+Bob',
+      ' ana',
+      ' zoe',
+    ]);
   });
 });
 

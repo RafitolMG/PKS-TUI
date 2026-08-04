@@ -33,6 +33,10 @@ export interface Dict {
   logout: (account: string) => string;
   challengeUser: string;
   pmUser: string;
+  usersTitle: string;
+  usersHint: string;
+  userChallenge: (user: string) => string;
+  userPm: (user: string) => string;
   acceptChallenge: (user: string) => string;
   quickMatch: string;
   langToggle: string;
@@ -140,6 +144,10 @@ const es: Dict = {
   logout: (account) => `Cerrar sesión (${account})`,
   challengeUser: '＋ Retar a un usuario…',
   pmUser: '✉ Enviar un MP…',
+  usersTitle: 'USUARIOS',
+  usersHint: 'Enter: retar o MP',
+  userChallenge: (user) => `⚔ Retar a ${user}`,
+  userPm: (user) => `✉ MP a ${user}`,
   acceptChallenge: (user) => `Aceptar reto de ${user}`,
   quickMatch: '★ Partida rápida',
   langToggle: '🌐 Idioma: Español ⇄ English',
@@ -264,6 +272,10 @@ const en: Dict = {
   logout: (account) => `Log out (${account})`,
   challengeUser: '＋ Challenge a user…',
   pmUser: '✉ Send a PM…',
+  usersTitle: 'USERS',
+  usersHint: 'Enter: challenge or PM',
+  userChallenge: (user) => `⚔ Challenge ${user}`,
+  userPm: (user) => `✉ PM ${user}`,
   acceptChallenge: (user) => `Accept challenge from ${user}`,
   quickMatch: '★ Quick match',
   langToggle: '🌐 Language: English ⇄ Español',

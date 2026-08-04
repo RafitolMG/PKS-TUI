@@ -27,6 +27,55 @@ export function pmRoom(body: string, myName: string): { id: string; name: string
   return { id: `pm-${toID(partner)}`, name: stripRank(partner) };
 }
 
+// Tipos de línea que afectan a la lista de usuarios de una sala.
+export const USER_EVENTS = new Set(['users', 'j', 'J', 'l', 'L', 'n', 'N']);
+
+// Orden de listado: primero por rango (staff arriba, como en Showdown), luego
+// por nombre. El mismo orden lo usan la lista mostrada y el cursor de acciones.
+const RANK_ORDER = '~&#@*%+ ';
+export function sortUsers(users: string[]): string[] {
+  const rank = (u: string) => {
+    const i = RANK_ORDER.indexOf(u[0] ?? ' ');
+    return i === -1 ? RANK_ORDER.length - 1 : i;
+  };
+  return [...users].sort(
+    (a, b) => rank(a) - rank(b) || stripRank(a).localeCompare(stripRank(b)),
+  );
+}
+
+// |users|N,u1,u2,… → [u1,u2,…] (con su rango; el primer campo es el número).
+// Se conserva el rango tal cual (para colorearlo); el display usa stripRank.
+export function usersFromList(body: string): string[] {
+  return body.split(',').slice(1).filter(Boolean);
+}
+
+// Aplica un evento de usuarios a la lista de una sala: lista inicial (`users`),
+// entra (`j`/`J`), sale (`l`/`L`) o cambia de nombre (`n`/`N`). Compara por id
+// (sin el rango), y devuelve una lista nueva.
+export function applyUserEvent(users: string[], type: string, body: string): string[] {
+  switch (type) {
+    case 'users':
+      return usersFromList(body);
+    case 'j':
+    case 'J':
+      return users.some((x) => toID(x) === toID(body)) ? users : [...users, body];
+    case 'l':
+    case 'L':
+      return users.filter((x) => toID(x) !== toID(body));
+    case 'n':
+    case 'N': {
+      // |n|NUEVONOMBRE|IDVIEJO
+      const [neu = '', oldid = ''] = body.split('|');
+      const rest = users.filter(
+        (x) => toID(x) !== toID(oldid) && toID(x) !== toID(neu),
+      );
+      return [...rest, neu];
+    }
+    default:
+      return users;
+  }
+}
+
 export function parseLine(line: string): ParsedMessage {
   if (!line.startsWith('|')) {
     return { type: '', body: line, raw: line };
