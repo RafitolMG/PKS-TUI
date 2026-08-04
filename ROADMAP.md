@@ -237,3 +237,19 @@ No son una versión; se reparten donde encajen.
   `MoveView`; falta exponerlo en un panel).
 - **Persistir preferencias**: formato favorito y último rival retado (hoy solo se
   guarda el idioma).
+
+---
+
+## Al final del roadmap (baja prioridad)
+
+Ideas viables pero que van a la cola por su coste o poco retorno.
+
+- **Editor de equipos dentro de la TUI**: hoy los equipos se **construyen en
+  Showdown** (o cualquier editor que dé su formato de texto) y en PKS-TUI solo se
+  importan/gestionan/exportan. Un editor de sets completo (elegir especie,
+  movimientos, EVs, naturaleza, objeto, habilidad, con validación de learnsets y
+  del formato) es mucho trabajo y además **construir equipos con el teclado en una
+  terminal es incómodo**: el teambuilder web lo hace mejor. Se deja para el final.
+  Si algún día se aborda, un primer paso barato serían retoques sobre un equipo ya
+  importado (teratipo, objeto, naturaleza, quitar/reordenar Pokémon), que son
+  listas cerradas y fáciles de validar; el editor de sets desde cero, después.
