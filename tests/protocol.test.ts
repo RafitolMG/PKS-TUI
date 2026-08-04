@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseLine, routeOf } from '../src/protocol/message';
+import { parseLine, parsePm, pmRoom, routeOf, stripRank } from '../src/protocol/message';
 import { parseFormats, toID } from '../src/protocol/formats';
 import { parseRequest, stripHtml } from '../src/battle/battle';
 
@@ -50,6 +50,29 @@ describe('parseFormats', () => {
     expect(ou.name).toBe('OU');
     expect(ou.needsTeam).toBe(true);
     expect(ou.quickSearch).toBe(false);
+  });
+});
+
+describe('mensajes privados', () => {
+  it('stripRank quita el prefijo de rango del nombre', () => {
+    expect(stripRank('+Rafa')).toBe('Rafa');
+    expect(stripRank(' Invitado')).toBe('Invitado');
+    expect(stripRank('Rafa')).toBe('Rafa');
+  });
+
+  it('parsePm separa emisor, destinatario y texto', () => {
+    expect(parsePm(' Rafa| Yo|hola|qué tal')).toEqual({
+      from: ' Rafa',
+      to: ' Yo',
+      text: 'hola|qué tal',
+    });
+  });
+
+  it('pmRoom usa al otro interlocutor, venga el MP de quien venga', () => {
+    // Me lo mandan a mí.
+    expect(pmRoom(' Rafa| Yo|hola', 'Yo')).toEqual({ id: 'pm-rafa', name: 'Rafa' });
+    // El eco de lo que envío yo cae en la MISMA sala.
+    expect(pmRoom(' Yo| Rafa|hola', 'Yo')).toEqual({ id: 'pm-rafa', name: 'Rafa' });
   });
 });
 

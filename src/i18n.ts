@@ -32,6 +32,7 @@ export interface Dict {
   login: string;
   logout: (account: string) => string;
   challengeUser: string;
+  pmUser: string;
   acceptChallenge: (user: string) => string;
   quickMatch: string;
   langToggle: string;
@@ -59,6 +60,7 @@ export interface Dict {
 
   // Entrada y pies de página
   promptChallenge: string;
+  promptPm: string;
   promptUser: string;
   promptPass: string;
   inputHintType: string;
@@ -136,6 +138,7 @@ const es: Dict = {
   login: 'Iniciar sesión',
   logout: (account) => `Cerrar sesión (${account})`,
   challengeUser: '＋ Retar a un usuario…',
+  pmUser: '✉ Enviar un MP…',
   acceptChallenge: (user) => `Aceptar reto de ${user}`,
   quickMatch: '★ Partida rápida',
   langToggle: '🌐 Idioma: Español ⇄ English',
@@ -161,6 +164,7 @@ const es: Dict = {
   teamsFormatUnknown: 'sin formato',
 
   promptChallenge: 'Retar a: ',
+  promptPm: 'MP a: ',
   promptUser: 'Usuario: ',
   promptPass: 'Contraseña: ',
   inputHintType: '❯ (Tab para escribir)',
@@ -257,6 +261,7 @@ const en: Dict = {
   login: 'Log in',
   logout: (account) => `Log out (${account})`,
   challengeUser: '＋ Challenge a user…',
+  pmUser: '✉ Send a PM…',
   acceptChallenge: (user) => `Accept challenge from ${user}`,
   quickMatch: '★ Quick match',
   langToggle: '🌐 Language: English ⇄ Español',
@@ -282,6 +287,7 @@ const en: Dict = {
   teamsFormatUnknown: 'no format',
 
   promptChallenge: 'Challenge: ',
+  promptPm: 'PM to: ',
   promptUser: 'User: ',
   promptPass: 'Password: ',
   inputHintType: '❯ (Tab to type)',

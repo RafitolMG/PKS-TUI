@@ -3,7 +3,7 @@ import { Box, Text, useApp, useInput, useStdout } from 'ink';
 import type { Battle } from '@pkmn/client';
 import type { ConnectionStatus, ShowdownConnection } from '../net/connection';
 import { clearSession, loadSession, saveSession, type Session } from '../net/session';
-import { parseLine, routeOf, type ParsedMessage } from '../protocol/message';
+import { parseLine, pmRoom, routeOf, type ParsedMessage } from '../protocol/message';
 import {
   buildActions,
   buildSlotActions,
@@ -78,8 +78,9 @@ function isNavRoom(id: string): boolean {
   return id === GLOBAL_ROOM || id.startsWith('battle-');
 }
 
-function tabLabel(id: string, L: Dict): string {
+function tabLabel(id: string, L: Dict, pmNames: Record<string, string>): string {
   if (id.startsWith('battle-')) return '⚔ ' + (id.split('-')[1] ?? L.battleTab);
+  if (id.startsWith('pm-')) return '✉ ' + (pmNames[id] ?? id.slice('pm-'.length));
   return id;
 }
 
@@ -213,6 +214,13 @@ export function buildHomeItems(
       disabled: false,
     });
     items.push({
+      kind: 'pm',
+      name: L.pmUser,
+      detail: '',
+      command: 'pm:',
+      disabled: false,
+    });
+    items.push({
       kind: 'teams',
       name: L.teamsMenu,
       detail: '',
@@ -324,8 +332,11 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   const [challenges, setChallenges] = useState<Record<string, string>>({});
   const [challengeTo, setChallengeTo] = useState<string | null>(null);
   const [inputPurpose, setInputPurpose] = useState<
-    'command' | 'challenge' | 'login-user' | 'login-pass'
+    'command' | 'challenge' | 'login-user' | 'login-pass' | 'pm-user'
   >('command');
+  // Nombre legible (con su rango quitado) de cada conversación privada, por id
+  // de sala, para la etiqueta de la pestaña.
+  const [pmNames, setPmNames] = useState<Record<string, string>>({});
   const [account, setAccount] = useState<string | null>(
     loadSession()?.username ?? null,
   );
@@ -568,13 +579,31 @@ export function App({ connection }: { connection: ShowdownConnection }) {
 
   const closeRoom = (id: string) => {
     if (id === GLOBAL_ROOM) return;
-    connection.send('/leave', id);
+    // Las salas de MP no existen en el servidor: solo se cierran localmente.
+    if (!id.startsWith('pm-')) connection.send('/leave', id);
     removeRoom(id);
+  };
+
+  // Abre (o enfoca) la conversación privada con un usuario y salta a ella.
+  const openPm = (user: string) => {
+    const id = `pm-${toID(user)}`;
+    setPmNames((n) => (n[id] ? n : { ...n, [id]: user.replace(/^[^A-Za-z0-9]+/, '') }));
+    setRooms((prev) => ({
+      order: prev.order.includes(id) ? prev.order : [...prev.order, id],
+      messages: prev.messages[id] ? prev.messages : { ...prev.messages, [id]: [] },
+    }));
+    setActiveId(id);
+    setMode('input');
   };
 
   const submit = (raw: string) => {
     const text = raw.trim();
     if (!text) return;
+    // En una sala de MP, lo escrito se envía como privado al interlocutor.
+    if (activeId.startsWith('pm-')) {
+      connection.send(`/pm ${activeId.slice('pm-'.length)}, ${text}`, '');
+      return;
+    }
     connection.send(text, activeId === GLOBAL_ROOM ? '' : activeId);
   };
 
@@ -616,6 +645,14 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           setBuffer('');
           if (user) setChallengeTo(user);
           setMode('nav');
+          return;
+        }
+        if (inputPurpose === 'pm-user') {
+          const user = buffer.trim();
+          setInputPurpose('command');
+          setBuffer('');
+          if (user) openPm(user);
+          else setMode('nav');
           return;
         }
         if (inputPurpose === 'login-user') {
@@ -824,6 +861,12 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         setBuffer('');
         return;
       }
+      if (a.kind === 'pm') {
+        setInputPurpose('pm-user');
+        setMode('input');
+        setBuffer('');
+        return;
+      }
       if (a.kind === 'login') {
         setInputPurpose('login-user');
         setMode('input');
@@ -947,7 +990,15 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     };
     const onLine = (line: string, room: string) => {
       const msg = parseLine(line);
-      const id = routeOf(msg.type, room);
+      let id = routeOf(msg.type, room);
+
+      // Un MP va a la sala de su conversación (basada en el otro interlocutor),
+      // no a la global; así se lee y responde como una sala más.
+      if (msg.type === 'pm') {
+        const pm = pmRoom(msg.body, usernameRef.current);
+        id = pm.id;
+        setPmNames((n) => (n[id] ? n : { ...n, [id]: pm.name }));
+      }
 
       if (msg.type === 'formats') {
         setFormats(parseFormats(msg.body));
@@ -1110,7 +1161,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
               bold={id === activeId}
             >
               {' '}
-              {tabLabel(id, L)}
+              {tabLabel(id, L, pmNames)}
               {' '}
             </Text>
           </Box>
@@ -1214,11 +1265,13 @@ export function App({ connection }: { connection: ShowdownConnection }) {
               <Text color="cyan">
                 {inputPurpose === 'challenge'
                   ? L.promptChallenge
-                  : inputPurpose === 'login-user'
-                    ? L.promptUser
-                    : inputPurpose === 'login-pass'
-                      ? L.promptPass
-                      : '❯ '}
+                  : inputPurpose === 'pm-user'
+                    ? L.promptPm
+                    : inputPurpose === 'login-user'
+                      ? L.promptUser
+                      : inputPurpose === 'login-pass'
+                        ? L.promptPass
+                        : '❯ '}
               </Text>
               <Box flexGrow={1}>
                 <Text wrap="truncate-start">

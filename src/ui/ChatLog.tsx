@@ -1,9 +1,5 @@
 import { Box, Text } from 'ink';
-import type { ParsedMessage } from '../protocol/message';
-
-function stripRank(name: string): string {
-  return name.replace(/^[☆★+%@#&~ ]+/, '');
-}
+import { stripRank, type ParsedMessage } from '../protocol/message';
 
 type Line = { text: string; dim: boolean };
 
@@ -17,6 +13,9 @@ function fmt(m: ParsedMessage): Line | null {
       return { text: `${stripRank(parts[0] ?? '')}: ${parts.slice(1).join('|')}`, dim: false };
     case 'c:':
       return { text: `${stripRank(parts[1] ?? '')}: ${parts.slice(2).join('|')}`, dim: false };
+    case 'pm':
+      // |pm|EMISOR|DESTINATARIO|mensaje → «emisor: mensaje».
+      return { text: `${stripRank(parts[0] ?? '')}: ${parts.slice(2).join('|')}`, dim: false };
     case 'j':
     case 'J':
       return { text: `→ ${stripRank(m.body)}`, dim: true };
