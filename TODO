@@ -56,14 +56,24 @@ sistema.
   `/usr/bin/pks-tui`.
 - Documentado en el README.
 
+### ✅ Integración continua (CI)
+Objetivo: que cada cambio compruebe tipos, compile y pase los tests solo.
+- `.github/workflows/ci.yml` corre en cada push y pull request.
+- Matriz Node 20 y 22: `npm ci` (que compila el bundle vía `prepare`),
+  `npm run typecheck`, `npm run build` y `npm test`.
+
+### ✅ Release v0.1.0 etiquetada
+Objetivo: tener una versión estable a la que apuntar en vez de `HEAD`.
+- Existe el tag `v0.1.0`. Falta etiquetar `v0.2.0` y las siguientes.
+
 ## Backlog (próximos pasos)
 
-- **Constructor de equipos**: hoy solo se pueden buscar/aceptar formatos con
-  equipo autogenerado (random). Para OU y demás hace falta importar/gestionar
-  equipos (`/utm <equipo>`).
-- **Dobles, casos avanzados**: apuntar a un aliado con movimientos `normal`
-  (ahora solo se ofrecen los rivales), y soporte de triples/multi/free-for-all.
-- **CI**: ejecutar `npm run typecheck` y `npm test` en cada push (GitHub Actions).
-- **Publicar release**: etiquetar una versión (`v0.1.0`) para que el PKGBUILD
-  pueda basarse en un tarball estable en vez de compilar desde `HEAD`.
-- **Persistir preferencias**: recordar formato favorito y último rival retado.
+La planificación completa de aquí a la v1.0 (versiones con nombre, tareas con
+criterio de aceptación, arquitectura y pruebas) está en [`ROADMAP.md`](ROADMAP.md).
+
+**v0.3.0 «Equipos»** ya está implementada (módulo de equipos, cableado en
+buscar/retar/aceptar, pantalla de gestión y reordenar en team preview, con
+tests unit/interfaz/e2e). Falta etiquetar `v0.3.0`.
+
+Siguiente hito: **v0.4.0 «Sala y comunidad»** (PM, lista de usuarios,
+notificaciones). Ver el detalle en el ROADMAP.
