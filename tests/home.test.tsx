@@ -36,6 +36,7 @@ function ouItem(challengeTo: string | null, teamFormats: Set<string>): Action {
     null,
     'es',
     teamFormats,
+    true,
   );
   return items.find((i) => i.name === 'OU')!;
 }

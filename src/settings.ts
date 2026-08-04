@@ -3,11 +3,37 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { LANGS, type Lang } from './i18n';
 
-const DIR = join(
-  process.env.XDG_CONFIG_HOME || join(homedir(), '.config'),
-  'pks-tui',
-);
-const FILE = join(DIR, 'settings.json');
+function file(): string {
+  const dir = join(
+    process.env.XDG_CONFIG_HOME || join(homedir(), '.config'),
+    'pks-tui',
+  );
+  return join(dir, 'settings.json');
+}
+
+interface Settings {
+  lang?: string;
+  notify?: boolean;
+}
+
+function load(): Settings {
+  try {
+    return JSON.parse(readFileSync(file(), 'utf8')) as Settings;
+  } catch {
+    return {};
+  }
+}
+
+// Guarda mezclando con lo ya persistido, para no pisar otras preferencias.
+function save(patch: Settings): void {
+  try {
+    const f = file();
+    mkdirSync(join(f, '..'), { recursive: true });
+    writeFileSync(f, JSON.stringify({ ...load(), ...patch }));
+  } catch {
+    // no bloqueamos por no poder persistir
+  }
+}
 
 // Idioma preferido. Si no hay preferencia guardada, se parte del español (el
 // idioma de origen de la app) salvo que el sistema sea explícitamente inglés.
@@ -18,22 +44,19 @@ function systemLang(): Lang {
 }
 
 export function loadLang(): Lang {
-  try {
-    const data = JSON.parse(readFileSync(FILE, 'utf8')) as { lang?: string };
-    if (data.lang && LANGS.includes(data.lang as Lang)) {
-      return data.lang as Lang;
-    }
-  } catch {
-    // sin preferencia guardada
-  }
-  return systemLang();
+  const lang = load().lang;
+  return lang && LANGS.includes(lang as Lang) ? (lang as Lang) : systemLang();
 }
 
 export function saveLang(lang: Lang): void {
-  try {
-    mkdirSync(DIR, { recursive: true });
-    writeFileSync(FILE, JSON.stringify({ lang }));
-  } catch {
-    // no bloqueamos por no poder persistir
-  }
+  save({ lang });
+}
+
+// Avisos con la campana del terminal. Activados por defecto.
+export function loadNotify(): boolean {
+  return load().notify ?? true;
+}
+
+export function saveNotify(notify: boolean): void {
+  save({ notify });
 }

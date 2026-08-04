@@ -570,7 +570,7 @@ export function snapshot(
 }
 
 export interface Action {
-  kind: 'move' | 'switch' | 'search' | 'toggle' | 'challenge' | 'login' | 'logout' | 'lang' | 'target' | 'teams' | 'pm';
+  kind: 'move' | 'switch' | 'search' | 'toggle' | 'challenge' | 'login' | 'logout' | 'lang' | 'target' | 'teams' | 'pm' | 'notify';
   name: string;
   detail: string;
   command: string;

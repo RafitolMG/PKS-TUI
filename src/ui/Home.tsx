@@ -74,7 +74,8 @@ export function Home({
               it.kind === 'logout' ||
               it.kind === 'lang' ||
               it.kind === 'teams' ||
-              it.kind === 'pm'
+              it.kind === 'pm' ||
+              it.kind === 'notify'
             ) {
               return (
                 <Text key={idx} color={sel ? 'cyan' : 'green'} bold={sel}>

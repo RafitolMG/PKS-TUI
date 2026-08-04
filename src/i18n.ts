@@ -36,6 +36,7 @@ export interface Dict {
   acceptChallenge: (user: string) => string;
   quickMatch: string;
   langToggle: string;
+  notifyToggle: (on: boolean) => string;
   detChallenge: string;
   detSearching: string;
   detNeedChallenge: string;
@@ -142,6 +143,7 @@ const es: Dict = {
   acceptChallenge: (user) => `Aceptar reto de ${user}`,
   quickMatch: '★ Partida rápida',
   langToggle: '🌐 Idioma: Español ⇄ English',
+  notifyToggle: (on) => (on ? '🔔 Avisos: sí' : '🔕 Avisos: no'),
   detChallenge: 'retar',
   detSearching: 'buscando…',
   detNeedChallenge: 'reto',
@@ -265,6 +267,7 @@ const en: Dict = {
   acceptChallenge: (user) => `Accept challenge from ${user}`,
   quickMatch: '★ Quick match',
   langToggle: '🌐 Language: English ⇄ Español',
+  notifyToggle: (on) => (on ? '🔔 Alerts: on' : '🔕 Alerts: off'),
   detChallenge: 'challenge',
   detSearching: 'searching…',
   detNeedChallenge: 'challenge',

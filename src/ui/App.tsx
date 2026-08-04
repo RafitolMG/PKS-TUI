@@ -30,7 +30,7 @@ import { TeamsScreen } from './TeamsScreen';
 import { HelpPanel, Panel } from './theme';
 import { parseFormats, toID, type FormatSection, type GameFormat } from '../protocol/formats';
 import { t, type Dict, type Lang } from '../i18n';
-import { loadLang, saveLang } from '../settings';
+import { loadLang, loadNotify, saveLang, saveNotify } from '../settings';
 import { loadTeams, unpackMons, utmAndAction, type StoredTeam } from '../teams/teams';
 
 const MAX_PER_ROOM = 500;
@@ -117,6 +117,7 @@ export function buildHomeItems(
   account: string | null,
   lang: Lang,
   teamFormats: Set<string>,
+  notify: boolean,
 ): Action[] {
   const L = t(lang);
   const items: Action[] = [];
@@ -187,6 +188,13 @@ export function buildHomeItems(
       name: L.langToggle,
       detail: '',
       command: 'lang:',
+      disabled: false,
+    });
+    items.push({
+      kind: 'notify',
+      name: L.notifyToggle(notify),
+      detail: '',
+      command: 'notify:',
       disabled: false,
     });
     items.push(
@@ -358,6 +366,8 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   const [teamOrder, setTeamOrder] = useState<number[]>([]);
   const [showHelp, setShowHelp] = useState(false);
   const [lang, setLang] = useState<Lang>(loadLang());
+  // Avisos con la campana del terminal (tu turno, reto o MP nuevo).
+  const [notify, setNotify] = useState<boolean>(loadNotify());
   // Equipos guardados y el selector de equipo abierto, si lo hay, con la
   // intención (buscar/retar/aceptar) que lo disparó. `teamsOpen` es la pantalla
   // de gestión de equipos.
@@ -372,9 +382,24 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   const L = t(lang);
   const battles = useRef<Map<string, BattleEntry>>(new Map());
   const usernameRef = useRef('');
-  // El handler de mensajes se registra una vez; el idioma se lee por ref.
+  // El handler de mensajes se registra una vez; estas prefs se leen por ref para
+  // que use siempre el valor actual.
   const langRef = useRef(lang);
   langRef.current = lang;
+  const notifyRef = useRef(notify);
+  notifyRef.current = notify;
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
+  // Usuarios que ya me habían retado, para avisar solo de retos nuevos.
+  const challengeKeysRef = useRef<Set<string>>(new Set());
+
+  // Campana del terminal. No suena si los avisos están desactivados, ni cuando
+  // el aviso es de la sala que ya estás mirando (sería ruido).
+  const bell = (roomId?: string) => {
+    if (!notifyRef.current) return;
+    if (roomId && roomId === activeIdRef.current) return;
+    process.stdout.write('\x07');
+  };
 
   const battleView = battleViews[activeId];
   const ended = battleResults[activeId];
@@ -468,7 +493,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           : activeId === GLOBAL_ROOM
             ? teamPick
               ? pickActions
-              : buildHomeItems(formats, searching, expanded, challenges, challengeTo, account, lang, teamFormats)
+              : buildHomeItems(formats, searching, expanded, challenges, challengeTo, account, lang, teamFormats, notify)
             : [];
   const curCursor = effectiveCursor(actions, cursor);
 
@@ -845,6 +870,14 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         });
         return;
       }
+      if (a.kind === 'notify') {
+        setNotify((cur) => {
+          const next = !cur;
+          saveNotify(next);
+          return next;
+        });
+        return;
+      }
       if (a.kind === 'toggle') {
         const name = a.command.slice('toggle:'.length);
         setExpanded((prev) => {
@@ -998,6 +1031,9 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         const pm = pmRoom(msg.body, usernameRef.current);
         id = pm.id;
         setPmNames((n) => (n[id] ? n : { ...n, [id]: pm.name }));
+        // Aviso solo si el MP es entrante (no el eco de lo que envío yo).
+        const from = msg.body.split('|')[0] ?? '';
+        if (toID(from) !== toID(usernameRef.current)) bell(id);
       }
 
       if (msg.type === 'formats') {
@@ -1021,7 +1057,12 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           const j = JSON.parse(msg.body) as {
             challengesFrom?: Record<string, string>;
           };
-          setChallenges(j.challengesFrom ?? {});
+          const from = j.challengesFrom ?? {};
+          // Aviso si aparece un reto de alguien que no estaba antes.
+          const keys = Object.keys(from);
+          if (keys.some((u) => !challengeKeysRef.current.has(u))) bell();
+          challengeKeysRef.current = new Set(keys);
+          setChallenges(from);
         } catch {
           // ignore
         }
@@ -1057,6 +1098,11 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           entry.myId = entry.request?.side?.id ?? entry.myId;
           if (entry.myId) setPerspective(entry.formatter, entry.myId);
           setPending((p) => ({ ...p, [id]: false }));
+          // Aviso cuando me toca decidir (movimiento, relevo o vista previa).
+          const r = entry.request;
+          const fs = r?.forceSwitch;
+          const needsSwitch = Array.isArray(fs) ? fs.some(Boolean) : Boolean(fs);
+          if (r && !r.wait && (!!r.active || needsSwitch || !!r.teamPreview)) bell(id);
         } else {
           if (line.startsWith('|player|')) {
             const parts = line.split('|');
