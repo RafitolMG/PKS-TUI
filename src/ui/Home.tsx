@@ -8,6 +8,7 @@ export function Home({
   username,
   searching,
   challengeTo,
+  pickTeam,
   rows,
   lang,
 }: {
@@ -16,6 +17,7 @@ export function Home({
   username: string;
   searching: string[];
   challengeTo?: string | null;
+  pickTeam?: string | null;
   rows?: number;
   lang: Lang;
 }) {
@@ -35,7 +37,9 @@ export function Home({
           {username || '—'}
         </Text>
       </Text>
-      {challengeTo ? (
+      {pickTeam ? (
+        <Text color="green">{pickTeam}</Text>
+      ) : challengeTo ? (
         <Text color="green">
           {L.challengePre}
           <Text bold>{challengeTo}</Text>
@@ -68,7 +72,8 @@ export function Home({
               it.kind === 'challenge' ||
               it.kind === 'login' ||
               it.kind === 'logout' ||
-              it.kind === 'lang'
+              it.kind === 'lang' ||
+              it.kind === 'teams'
             ) {
               return (
                 <Text key={idx} color={sel ? 'cyan' : 'green'} bold={sel}>

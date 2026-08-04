@@ -105,6 +105,21 @@ export function doublesView(): BattleView {
   };
 }
 
+export function teamPreviewView(): BattleView {
+  const d = singlesView();
+  return {
+    ...d,
+    teamPreview: true,
+    waiting: false,
+    team: [
+      bench(1, 'Zapdos', ['Electric', 'Flying']),
+      bench(2, 'Landorus', ['Ground', 'Flying']),
+      bench(3, 'Kingambit', ['Dark', 'Steel']),
+      bench(4, 'Amoonguss', ['Grass', 'Poison']),
+    ],
+  };
+}
+
 export function singlesView(): BattleView {
   const d = doublesView();
   return {

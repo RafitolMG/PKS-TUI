@@ -311,6 +311,7 @@ function Menu({
   doubles,
   confirmLabel,
   sent,
+  teamOrder,
   L,
 }: {
   view: BattleView;
@@ -320,6 +321,7 @@ function Menu({
   doubles?: DoublesCtx | null;
   confirmLabel?: string | null;
   sent?: boolean;
+  teamOrder?: string[];
   L: Dict;
 }) {
   // Ya envié la jugada (o el servidor espera al rival): no hay nada que elegir.
@@ -344,7 +346,15 @@ function Menu({
         </>
       ) : (
         <>
-          {view.teamPreview ? <Text color="yellow">{L.teamPreview}</Text> : null}
+          {view.teamPreview ? (
+            <>
+              <Text color="yellow">{L.teamPreview}</Text>
+              {teamOrder && teamOrder.length > 0 ? (
+                <Text color="cyan" wrap="truncate-end">{L.teamOrderLabel(teamOrder.join(', '))}</Text>
+              ) : null}
+              <Text dimColor>{L.teamPreviewHint}</Text>
+            </>
+          ) : null}
           {view.forceSwitch ? <Text color="yellow">{L.mustSwitch}</Text> : null}
           {confirmLabel ? (
             <Text color="green">{L.confirmSingle(confirmLabel)}</Text>
@@ -355,7 +365,7 @@ function Menu({
       )}
       {actions.map((a, i) => (
         <Box key={i} flexDirection="column">
-          {!doubles && i === firstSwitch && firstSwitch > 0 ? (
+          {!doubles && !view.teamPreview && i === firstSwitch && firstSwitch > 0 ? (
             <Text dimColor>{L.switchSep}</Text>
           ) : null}
           {doubles && i === firstSwitch && firstSwitch > 0 && !doubles.targeting ? (
@@ -444,6 +454,7 @@ export function BattleBoard({
   doubles,
   confirmLabel,
   sent,
+  teamOrder,
   width,
   lang,
 }: {
@@ -455,6 +466,7 @@ export function BattleBoard({
   doubles?: DoublesCtx | null;
   confirmLabel?: string | null;
   sent?: boolean;
+  teamOrder?: string[];
   width?: number;
   lang: Lang;
 }) {
@@ -502,6 +514,7 @@ export function BattleBoard({
             doubles={doubles}
             confirmLabel={confirmLabel}
             sent={sent}
+            teamOrder={teamOrder}
             L={L}
           />
         )}

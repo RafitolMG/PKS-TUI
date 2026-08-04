@@ -39,6 +39,23 @@ export interface Dict {
   detSearching: string;
   detNeedChallenge: string;
   detNeedTeam: string;
+  detTeam: string;
+  pickTeamHint: (format: string) => string;
+
+  // Pantalla de equipos
+  teamsMenu: string;
+  teamsTitle: string;
+  teamsEmpty: string;
+  teamsImport: string;
+  teamsCount: (n: number) => string;
+  teamsPasteHint: string;
+  teamsNamePrompt: string;
+  teamsFormatPrompt: string;
+  teamsRenamePrompt: string;
+  teamsExportHint: string;
+  teamsListHint: string;
+  teamsDetailHint: string;
+  teamsFormatUnknown: string;
 
   // Entrada y pies de página
   promptChallenge: string;
@@ -88,6 +105,9 @@ export interface Dict {
   winner: (name: string) => string;
   closeBanner: string;
   startDefault: string;
+  teamSend: string;
+  teamOrderLabel: (names: string) => string;
+  teamPreviewHint: string;
 
   // Ayuda
   helpTitle: string;
@@ -123,6 +143,22 @@ const es: Dict = {
   detSearching: 'buscando…',
   detNeedChallenge: 'reto',
   detNeedTeam: 'equipo',
+  detTeam: 'equipo ✓',
+  pickTeamHint: (format) => `Elige equipo para ${format} · Esc cancela`,
+
+  teamsMenu: '📋 Mis equipos…',
+  teamsTitle: 'EQUIPOS',
+  teamsEmpty: 'No tienes equipos guardados. Importa uno pegándolo.',
+  teamsImport: '＋ Importar equipo (pegar)',
+  teamsCount: (n) => `${n} Pokémon`,
+  teamsPasteHint: 'Pega tu equipo exportado de Showdown · Esc cancela',
+  teamsNamePrompt: 'Nombre del equipo: ',
+  teamsFormatPrompt: 'Elige el formato del equipo · Esc cancela',
+  teamsRenamePrompt: 'Nuevo nombre: ',
+  teamsExportHint: 'Selecciona y copia el texto · Esc volver',
+  teamsListHint: '↑↓ elegir · Enter abrir · Esc volver',
+  teamsDetailHint: '[r] renombrar · [b] borrar · [e] exportar · Esc volver',
+  teamsFormatUnknown: 'sin formato',
 
   promptChallenge: 'Retar a: ',
   promptUser: 'Usuario: ',
@@ -172,6 +208,9 @@ const es: Dict = {
   winner: (name) => `Ganó ${name}`,
   closeBanner: 'Ctrl+W para cerrar',
   startDefault: 'Empezar (orden por defecto)',
+  teamSend: '✔ Enviar este orden',
+  teamOrderLabel: (names) => `Orden de salida: ${names}`,
+  teamPreviewHint: 'Enter añade al orden · Esc quita el último',
 
   helpTitle: 'AYUDA',
   helpSymbols: 'Símbolos y colores',
@@ -225,6 +264,22 @@ const en: Dict = {
   detSearching: 'searching…',
   detNeedChallenge: 'challenge',
   detNeedTeam: 'team',
+  detTeam: 'team ✓',
+  pickTeamHint: (format) => `Choose a team for ${format} · Esc cancels`,
+
+  teamsMenu: '📋 My teams…',
+  teamsTitle: 'TEAMS',
+  teamsEmpty: 'No saved teams yet. Import one by pasting it.',
+  teamsImport: '＋ Import team (paste)',
+  teamsCount: (n) => `${n} Pokémon`,
+  teamsPasteHint: 'Paste your Showdown-exported team · Esc cancels',
+  teamsNamePrompt: 'Team name: ',
+  teamsFormatPrompt: 'Choose the team format · Esc cancels',
+  teamsRenamePrompt: 'New name: ',
+  teamsExportHint: 'Select and copy the text · Esc back',
+  teamsListHint: '↑↓ choose · Enter open · Esc back',
+  teamsDetailHint: '[r] rename · [b] delete · [e] export · Esc back',
+  teamsFormatUnknown: 'no format',
 
   promptChallenge: 'Challenge: ',
   promptUser: 'User: ',
@@ -274,6 +329,9 @@ const en: Dict = {
   winner: (name) => `${name} won`,
   closeBanner: 'Ctrl+W to close',
   startDefault: 'Start (default order)',
+  teamSend: '✔ Send this order',
+  teamOrderLabel: (names) => `Lead order: ${names}`,
+  teamPreviewHint: 'Enter adds to order · Esc removes last',
 
   helpTitle: 'HELP',
   helpSymbols: 'Symbols & colors',

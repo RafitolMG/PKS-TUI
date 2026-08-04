@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { render } from 'ink-testing-library';
 import { BattleBoard, type DoublesCtx } from '../src/ui/BattleBoard';
-import { buildActions, buildSlotActions, buildTargetActions, type Action } from '../src/battle/battle';
-import { doublesView, singlesView, slot0 } from './helpers/mockView';
+import { buildActions, buildSlotActions, buildTargetActions, buildTeamPreviewActions, type Action } from '../src/battle/battle';
+import { doublesView, singlesView, slot0, teamPreviewView } from './helpers/mockView';
 
 const BOARD_W = 52; // el ancho real del panel en la app
 const strip = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '');
@@ -106,6 +106,39 @@ describe('BattleBoard · dobles confirmación', () => {
   it('ofrece revisar y confirmar', () => {
     expect(out).toContain('Revisa las jugadas');
     expect(out).toContain('Confirmar y enviar');
+  });
+});
+
+describe('BattleBoard · team preview (orden de salida)', () => {
+  const view = teamPreviewView();
+
+  it('sin orden aún: ofrece el orden por defecto y lista el equipo', () => {
+    const actions = buildTeamPreviewActions(view, [], 'es');
+    const { lastFrame } = render(
+      <BattleBoard view={view} actions={actions} cursor={0} armed={null} teamOrder={[]} width={BOARD_W} lang="es" />,
+    );
+    const out = strip(lastFrame() ?? '');
+    expect(out).toContain('Vista previa de equipo');
+    expect(out).toContain('Enter añade al orden'); // la pista
+    expect(out).toContain('orden por defecto'); // botón enviar cuando aún no elegí
+    for (const name of ['Zapdos', 'Landorus', 'Kingambit', 'Amoonguss']) {
+      expect(out).toContain(name);
+    }
+    // No aparece el separador de cambios (aquí no se cambia, se ordena).
+    expect(out).not.toContain('cambiar');
+  });
+
+  it('con un lead elegido: lo muestra en el orden y lo saca de la lista', () => {
+    const actions = buildTeamPreviewActions(view, [3], 'es'); // Kingambit (índice 3)
+    const { lastFrame } = render(
+      <BattleBoard view={view} actions={actions} cursor={0} armed={null} teamOrder={['Kingambit']} width={BOARD_W} lang="es" />,
+    );
+    const out = strip(lastFrame() ?? '');
+    expect(out).toContain('Orden de salida: Kingambit');
+    expect(out).toContain('Enviar este orden');
+    // Kingambit ya está elegido: solo queda una vez (en la línea de orden), no
+    // como opción seleccionable.
+    expect(out.match(/Kingambit/g)?.length).toBe(1);
   });
 });
 

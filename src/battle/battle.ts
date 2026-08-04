@@ -126,6 +126,8 @@ export interface BattleView {
   forceSwitch: boolean;
   canSwitch: boolean;
   teamPreview: boolean;
+  // Team preview: cuántos Pokémon hay que llevar (undefined = todos).
+  pickTeamSize?: number;
   singles: boolean;
   gimmicks: Gimmick[];
   rated: boolean;
@@ -150,6 +152,9 @@ interface RequestPokemon {
 interface RequestLike {
   wait?: boolean;
   teamPreview?: boolean;
+  // Cuántos Pokémon se llevan de la vista previa (VGC lleva 4 de 6). Ausente =
+  // se llevan todos.
+  maxChosenTeamSize?: number;
   forceSwitch?: unknown;
   active?: Array<{
     trapped?: boolean;
@@ -555,6 +560,7 @@ export function snapshot(
     forceSwitch,
     canSwitch: forceSwitch || (!!request?.active && !trapped),
     teamPreview,
+    pickTeamSize: teamPreview ? request?.maxChosenTeamSize : undefined,
     singles,
     gimmicks,
     rated: Boolean(battle.rated),
@@ -564,7 +570,7 @@ export function snapshot(
 }
 
 export interface Action {
-  kind: 'move' | 'switch' | 'search' | 'toggle' | 'challenge' | 'login' | 'logout' | 'lang' | 'target';
+  kind: 'move' | 'switch' | 'search' | 'toggle' | 'challenge' | 'login' | 'logout' | 'lang' | 'target' | 'teams';
   name: string;
   detail: string;
   command: string;
@@ -589,20 +595,22 @@ export interface Action {
   choice?: string;
   // Dobles: el movimiento necesita elegir objetivo antes de confirmarse.
   needsTarget?: boolean;
+  // Inicio: un formato que necesita equipo. Al elegirlo se abre el selector de
+  // equipos en vez de enviar un comando directo.
+  pick?: {
+    intent: 'search' | 'challenge' | 'accept';
+    formatId: string;
+    formatName: string;
+    user?: string;
+  };
+  // Inicio: opción del selector de equipos (el equipo guardado a usar).
+  teamId?: string;
 }
 
 // Menú unificado: primero los movimientos, luego los cambios disponibles.
 export function buildActions(view: BattleView, lang: Lang): Action[] {
   if (view.teamPreview) {
-    return [
-      {
-        kind: 'move',
-        name: t(lang).startDefault,
-        detail: '',
-        command: '/choose default',
-        disabled: false,
-      },
-    ];
+    return buildTeamPreviewActions(view, [], lang);
   }
   const actions: Action[] = [];
   view.moves.forEach((m, i) => {
@@ -639,6 +647,72 @@ export function buildActions(view: BattleView, lang: Lang): Action[] {
         status: t.status,
       });
     }
+  }
+  return actions;
+}
+
+// --- Team preview: elegir el orden de salida ---
+
+// Completa un orden parcial con el resto de Pokémon en su orden original, hasta
+// el número que hay que llevar (pickSize). Índices 1-based, sin repetir.
+export function completeTeamOrder(
+  order: number[],
+  teamLen: number,
+  pickSize: number,
+): number[] {
+  const result: number[] = [];
+  for (const n of order) {
+    if (n >= 1 && n <= teamLen && !result.includes(n)) result.push(n);
+  }
+  for (let i = 1; i <= teamLen && result.length < pickSize; i++) {
+    if (!result.includes(i)) result.push(i);
+  }
+  return result.slice(0, pickSize);
+}
+
+// El comando /choose del orden de team preview (los índices como dígitos: un
+// equipo tiene como mucho 6, así que van seguidos sin separador).
+export function teamPreviewCommand(
+  order: number[],
+  teamLen: number,
+  pickSize: number,
+): string {
+  return `/choose team ${completeTeamOrder(order, teamLen, pickSize).join('')}`;
+}
+
+// Acciones de la vista previa: un botón para enviar el orden actual (completado
+// con el resto) y cada Pokémon aún no elegido como opción para añadir al orden.
+export function buildTeamPreviewActions(
+  view: BattleView,
+  order: number[],
+  lang: Lang,
+): Action[] {
+  const L = t(lang);
+  const actions: Action[] = [
+    {
+      kind: 'move',
+      name: order.length ? L.teamSend : L.startDefault,
+      detail: '',
+      command: 'teamsend',
+      disabled: false,
+    },
+  ];
+  for (const tm of view.team) {
+    if (order.includes(tm.index)) continue;
+    actions.push({
+      kind: 'switch',
+      name: tm.name,
+      detail: tm.speed != null ? `${tm.hp}/${tm.maxhp} v${tm.speed}` : `${tm.hp}/${tm.maxhp}`,
+      command: `teampick ${tm.index}`,
+      disabled: false,
+      moves: tm.moves,
+      item: tm.item,
+      ability: tm.ability,
+      tera: tm.tera,
+      types: tm.types,
+      baseStats: tm.baseStats,
+      status: tm.status,
+    });
   }
   return actions;
 }

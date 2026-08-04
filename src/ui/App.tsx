@@ -8,8 +8,10 @@ import {
   buildActions,
   buildSlotActions,
   buildTargetActions,
+  buildTeamPreviewActions,
   combineChoice,
   createBattle,
+  teamPreviewCommand,
   createFormatter,
   formatLogLine,
   parseRequest,
@@ -24,10 +26,12 @@ import { styleLogLine } from '../battle/logstyle';
 import { BattleBoard, type DoublesCtx } from './BattleBoard';
 import { ChatLog } from './ChatLog';
 import { Home } from './Home';
+import { TeamsScreen } from './TeamsScreen';
 import { HelpPanel, Panel } from './theme';
-import { parseFormats, toID, type FormatSection } from '../protocol/formats';
+import { parseFormats, toID, type FormatSection, type GameFormat } from '../protocol/formats';
 import { t, type Dict, type Lang } from '../i18n';
 import { loadLang, saveLang } from '../settings';
+import { loadTeams, unpackMons, utmAndAction, type StoredTeam } from '../teams/teams';
 
 const MAX_PER_ROOM = 500;
 const GLOBAL_ROOM = 'global';
@@ -103,7 +107,7 @@ function effectiveCursor(actions: Action[], cursor: number): number {
 
 // Ítems navegables de la pantalla de inicio: retar, retos recibidos, la
 // sección de partida rápida (fija) y las categorías plegables.
-function buildHomeItems(
+export function buildHomeItems(
   sections: FormatSection[],
   searching: string[],
   expanded: Set<string>,
@@ -111,6 +115,7 @@ function buildHomeItems(
   challengeTo: string | null,
   account: string | null,
   lang: Lang,
+  teamFormats: Set<string>,
 ): Action[] {
   const L = t(lang);
   const items: Action[] = [];
@@ -136,6 +141,43 @@ function buildHomeItems(
       command: active ? `/cancelsearch ${f.id}` : `/search ${f.id}`,
       disabled: false,
     };
+  };
+
+  // Formato que necesita equipo: si hay alguno guardado para él, se puede elegir
+  // (abre el selector de equipos); si no, queda deshabilitado con el aviso.
+  const teamFormatItem = (
+    f: FormatSection['formats'][number],
+    label: string,
+  ): Action => {
+    if (!teamFormats.has(f.id)) {
+      return {
+        kind: 'search',
+        name: label,
+        detail: L.detNeedTeam,
+        command: '',
+        disabled: true,
+      };
+    }
+    return {
+      kind: 'search',
+      name: label,
+      detail: challengeTo ? L.detChallenge : L.detTeam,
+      command: '',
+      disabled: false,
+      pick: {
+        intent: challengeTo ? 'challenge' : 'search',
+        formatId: f.id,
+        formatName: label,
+        user: challengeTo ?? undefined,
+      },
+    };
+  };
+
+  const formatOf = (id: string): GameFormat | undefined => {
+    for (const s of sections) {
+      for (const f of s.formats) if (f.id === id) return f;
+    }
+    return undefined;
   };
 
   if (!challengeTo) {
@@ -170,21 +212,36 @@ function buildHomeItems(
       command: 'challenge:',
       disabled: false,
     });
+    items.push({
+      kind: 'teams',
+      name: L.teamsMenu,
+      detail: '',
+      command: 'teams:',
+      disabled: false,
+    });
     // Nombre legible del formato del reto (challengesFrom da su id); si no lo
     // encontramos en la lista de formatos, mostramos el id tal cual.
-    const formatName = (id: string): string => {
-      for (const s of sections) {
-        for (const f of s.formats) if (f.id === id) return f.fullName;
-      }
-      return id;
-    };
     for (const [user, format] of Object.entries(challenges)) {
+      const info = formatOf(format);
+      // Reto en un formato que necesita equipo y tengo alguno: al aceptar, elijo
+      // equipo. Si es random (o no tengo equipo), se acepta con equipo auto.
+      const withTeam = Boolean(info?.needsTeam) && teamFormats.has(format);
       items.push({
         kind: 'search',
         name: L.acceptChallenge(user),
-        detail: formatName(format),
-        command: `/accept ${user}`,
+        detail: info?.fullName ?? format,
+        command: withTeam ? '' : `/accept ${user}`,
         disabled: false,
+        ...(withTeam
+          ? {
+              pick: {
+                intent: 'accept' as const,
+                formatId: format,
+                formatName: info?.fullName ?? format,
+                user,
+              },
+            }
+          : {}),
       });
     }
   }
@@ -208,11 +265,12 @@ function buildHomeItems(
     if (open) {
       for (const f of s.formats) {
         if (f.quickSearch) items.push(searchItem(f, f.name));
+        else if (f.needsTeam) items.push(teamFormatItem(f, f.name));
         else
           items.push({
             kind: 'search',
             name: f.name,
-            detail: f.needsTeam ? L.detNeedTeam : L.detNeedChallenge,
+            detail: L.detNeedChallenge,
             command: '',
             disabled: true,
           });
@@ -285,8 +343,21 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   } | null>(null);
   // Singles: jugada a la espera de confirmación (no se envía hasta confirmar).
   const [confirm, setConfirm] = useState<{ command: string; label: string } | null>(null);
+  // Team preview: orden de salida que voy armando (índices 1-based del equipo).
+  const [teamOrder, setTeamOrder] = useState<number[]>([]);
   const [showHelp, setShowHelp] = useState(false);
   const [lang, setLang] = useState<Lang>(loadLang());
+  // Equipos guardados y el selector de equipo abierto, si lo hay, con la
+  // intención (buscar/retar/aceptar) que lo disparó. `teamsOpen` es la pantalla
+  // de gestión de equipos.
+  const [teams, setTeams] = useState<StoredTeam[]>(() => loadTeams());
+  const [teamsOpen, setTeamsOpen] = useState(false);
+  const [teamPick, setTeamPick] = useState<{
+    formatId: string;
+    formatName: string;
+    intent: 'search' | 'challenge' | 'accept';
+    user: string | null;
+  } | null>(null);
   const L = t(lang);
   const battles = useRef<Map<string, BattleEntry>>(new Map());
   const usernameRef = useRef('');
@@ -334,6 +405,9 @@ export function App({ connection }: { connection: ShowdownConnection }) {
 
   // Ya envié la jugada de este turno y espero al rival (bloquea la entrada).
   const sent = inBattle && !ended && !!pending[activeId];
+  // Team preview: armo el orden de salida antes de que empiece la batalla.
+  const teamPreviewTurn = inBattle && !!battleView && battleView.teamPreview && !ended && !sent;
+  const pickSize = battleView?.pickTeamSize ?? battleView?.team.length ?? 0;
   // Singles esperando confirmación (no en dobles, ni en team preview, ni tras
   // enviar).
   const singlesConfirm =
@@ -348,6 +422,25 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     disabled: false,
   };
 
+  // Formatos con al menos un equipo guardado, y las opciones del selector cuando
+  // está abierto (los equipos válidos para ese formato).
+  const teamFormats = new Set(teams.map((tm) => tm.format));
+  const pickActions: Action[] = teamPick
+    ? teams
+        .filter((tm) => tm.format === teamPick.formatId)
+        .map((tm) => ({
+          kind: 'search',
+          name: tm.name,
+          detail: unpackMons(tm.packed)
+            .map((m) => m.species)
+            .slice(0, 3)
+            .join(', '),
+          command: '',
+          disabled: false,
+          teamId: tm.id,
+        }))
+    : [];
+
   const actions =
     doublesTurn && dblActive && battleView
       ? dblActive.confirming
@@ -357,10 +450,14 @@ export function App({ connection }: { connection: ShowdownConnection }) {
           : buildSlotActions(battleView, dblActive.slot, usedSwitch, lang)
       : singlesConfirm
         ? [confirmBtn]
-        : inBattle && battleView && !battleView.waiting && !ended
+        : teamPreviewTurn && battleView
+          ? buildTeamPreviewActions(battleView, teamOrder, lang)
+          : inBattle && battleView && !battleView.waiting && !ended
           ? buildActions(battleView, lang)
           : activeId === GLOBAL_ROOM
-            ? buildHomeItems(formats, searching, expanded, challenges, challengeTo, account, lang)
+            ? teamPick
+              ? pickActions
+              : buildHomeItems(formats, searching, expanded, challenges, challengeTo, account, lang, teamFormats)
             : [];
   const curCursor = effectiveCursor(actions, cursor);
 
@@ -390,6 +487,8 @@ export function App({ connection }: { connection: ShowdownConnection }) {
     setBuffer('');
     setInputPurpose('command');
     setChallengeTo(null);
+    setTeamPick(null);
+    setTeamsOpen(false);
   }, [activeId]);
 
   // Al empezar un turno / relevo / preview se reinicia la elección pendiente
@@ -397,6 +496,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
   useEffect(() => {
     setDbl(null);
     setConfirm(null);
+    setTeamOrder([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId, battleView?.turn, battleView?.forceSwitch, battleView?.teamPreview]);
 
@@ -484,6 +584,8 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       exit();
       return;
     }
+    // La pantalla de equipos gestiona su propia entrada (salvo salir con Ctrl+C).
+    if (teamsOpen) return;
     // Con la ayuda abierta, cualquier tecla la cierra (salvo Ctrl+C): así no
     // dependemos de cómo cada terminal codifique Escape.
     if (showHelp) {
@@ -647,9 +749,37 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         return;
       }
 
+      // --- Team preview: acumulo el orden de salida. Al pulsar un Pokémon se
+      // añade; al completar el número a llevar (o pulsar "enviar") se manda un
+      // /choose team con el orden, completado con el resto en su orden. ---
+      if (teamPreviewTurn && battleView) {
+        if (pending[activeId]) return;
+        const teamLen = battleView.team.length;
+        if (a.command === 'teamsend') {
+          setPending((p) => ({ ...p, [activeId]: true }));
+          connection.send(teamPreviewCommand(teamOrder, teamLen, pickSize), activeId);
+          return;
+        }
+        const pick = /^teampick (\d+)$/.exec(a.command);
+        if (pick) {
+          const idx = Number(pick[1]);
+          if (teamOrder.includes(idx)) return;
+          const next = [...teamOrder, idx];
+          if (next.length >= pickSize) {
+            setPending((p) => ({ ...p, [activeId]: true }));
+            connection.send(teamPreviewCommand(next, teamLen, pickSize), activeId);
+            setTeamOrder([]);
+          } else {
+            setTeamOrder(next);
+          }
+          return;
+        }
+        return;
+      }
+
       // --- Singles: elegir una jugada la deja pendiente de confirmación; en la
       // pantalla de confirmación, Enter la envía. (La vista previa de equipo no
-      // pasa por aquí: se manda directa más abajo.) ---
+      // pasa por aquí: se maneja arriba.) ---
       if (inBattle && !doublesTurn && battleView && !battleView.teamPreview) {
         if (confirm) {
           if (!pending[activeId]) {
@@ -700,10 +830,43 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         setBuffer('');
         return;
       }
+      if (a.kind === 'teams') {
+        setTeamsOpen(true);
+        return;
+      }
       if (a.kind === 'logout') {
         connection.logout();
         clearSession();
         setAccount(null);
+        return;
+      }
+      // Formato que necesita equipo: abre el selector con la intención elegida.
+      if (a.pick) {
+        setTeamPick({
+          formatId: a.pick.formatId,
+          formatName: a.pick.formatName,
+          intent: a.pick.intent,
+          user: a.pick.user ?? null,
+        });
+        setCursor(0);
+        return;
+      }
+      // Equipo elegido en el selector: fija el equipo y lanza la acción.
+      if (a.teamId && teamPick) {
+        const team = teams.find((tm) => tm.id === a.teamId);
+        if (team) {
+          const [utm, action] = utmAndAction(
+            teamPick.intent,
+            teamPick.formatId,
+            team.packed,
+            teamPick.user ?? undefined,
+          );
+          connection.send(utm, '');
+          connection.send(action, '');
+        }
+        setTeamPick(null);
+        setCursor(0);
+        if (challengeTo) setChallengeTo(null);
         return;
       }
       if (inBattle && (a.kind === 'move' || a.kind === 'switch')) {
@@ -726,6 +889,17 @@ export function App({ connection }: { connection: ShowdownConnection }) {
       return;
     }
     if (key.escape) {
+      // Selector de equipo abierto: Esc vuelve a la lista de formatos.
+      if (teamPick) {
+        setTeamPick(null);
+        setCursor(0);
+        return;
+      }
+      // Team preview: Esc quita el último Pokémon del orden que estoy armando.
+      if (teamPreviewTurn && teamOrder.length > 0) {
+        setTeamOrder((o) => o.slice(0, -1));
+        return;
+      }
       // Dobles: Esc deshace. Si estoy eligiendo objetivo, vuelvo al menú del
       // hueco. Si no (eligiendo o confirmando), retrocedo al último hueco ya
       // decidido y lo dejo listo para rehacerlo.
@@ -966,6 +1140,13 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             doubles={doublesCtx}
             confirmLabel={singlesConfirm?.label ?? null}
             sent={sent}
+            teamOrder={
+              teamPreviewTurn
+                ? teamOrder.map(
+                    (idx) => battleView.team.find((tm) => tm.index === idx)?.name ?? `#${idx}`,
+                  )
+                : undefined
+            }
             width={boardW}
             lang={lang}
           />
@@ -985,6 +1166,16 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             })}
           </Panel>
         </Box>
+      ) : activeId === GLOBAL_ROOM && teamsOpen ? (
+        <TeamsScreen
+          teams={teams}
+          formats={formats}
+          width={rootWidth}
+          rows={logLines}
+          lang={lang}
+          onChange={() => setTeams(loadTeams())}
+          onClose={() => setTeamsOpen(false)}
+        />
       ) : activeId === GLOBAL_ROOM ? (
         <Box
           flexDirection="column"
@@ -999,6 +1190,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
             username={username}
             searching={searching}
             challengeTo={challengeTo}
+            pickTeam={teamPick ? L.pickTeamHint(teamPick.formatName) : null}
             rows={logLines}
             lang={lang}
           />
@@ -1015,30 +1207,33 @@ export function App({ connection }: { connection: ShowdownConnection }) {
         </Box>
       )}
 
-      <Box>
-        {mode === 'input' ? (
-          <>
-            <Text color="cyan">
-              {inputPurpose === 'challenge'
-                ? L.promptChallenge
-                : inputPurpose === 'login-user'
-                  ? L.promptUser
-                  : inputPurpose === 'login-pass'
-                    ? L.promptPass
-                    : '❯ '}
-            </Text>
-            <Box flexGrow={1}>
-              <Text wrap="truncate-start">
-                {inputPurpose === 'login-pass' ? '*'.repeat(buffer.length) : buffer}
+      {!teamsOpen ? (
+        <Box>
+          {mode === 'input' ? (
+            <>
+              <Text color="cyan">
+                {inputPurpose === 'challenge'
+                  ? L.promptChallenge
+                  : inputPurpose === 'login-user'
+                    ? L.promptUser
+                    : inputPurpose === 'login-pass'
+                      ? L.promptPass
+                      : '❯ '}
               </Text>
-            </Box>
-            <Text color="cyan">▏</Text>
-          </>
-        ) : (
-          <Text dimColor>{L.inputHintType}</Text>
-        )}
-      </Box>
+              <Box flexGrow={1}>
+                <Text wrap="truncate-start">
+                  {inputPurpose === 'login-pass' ? '*'.repeat(buffer.length) : buffer}
+                </Text>
+              </Box>
+              <Text color="cyan">▏</Text>
+            </>
+          ) : (
+            <Text dimColor>{L.inputHintType}</Text>
+          )}
+        </Box>
+      ) : null}
 
+      {teamsOpen ? null : (
       <Text dimColor>
         {showHelp
           ? L.footHelp
@@ -1062,6 +1257,7 @@ export function App({ connection }: { connection: ShowdownConnection }) {
                     )
                   : L.footNav}
       </Text>
+      )}
     </Box>
   );
 }

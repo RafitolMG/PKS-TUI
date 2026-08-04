@@ -12,10 +12,12 @@ import {
   buildActions,
   buildSlotActions,
   buildTargetActions,
+  buildTeamPreviewActions,
   combineChoice,
   createBattle,
   parseRequest,
   snapshot,
+  teamPreviewCommand,
 } from '../../src/battle/battle';
 
 Teams.setGeneratorFactory(TeamGenerators);
@@ -30,10 +32,15 @@ export interface DriveResult {
   maxMyActive: number; // máximo de activos míos a la vez (≥2 confirma dobles)
   combinedChoices: number; // elecciones con coma (dos huecos)
   targetedChoices: number; // elecciones con objetivo explícito (move N loc)
+  teamOrders: number; // elecciones de orden de team preview (/choose team …)
   forcedEnd: boolean; // se forzó el fin por el salvavidas (se atascó)
 }
 
-export async function driveVsRandom(formatid: string, seed: number[]): Promise<DriveResult> {
+export async function driveVsRandom(
+  formatid: string,
+  seed: number[],
+  team?: string,
+): Promise<DriveResult> {
   const streams = BattleStreams.getPlayerStreams(new BattleStreams.BattleStream());
   const p2 = new RandomPlayerAI(streams.p2, { seed: seed.map((n) => n + 1) as [number, number, number, number] });
   // Esperamos también a que el bucle del AI rival termine, para no dejar handles
@@ -53,6 +60,7 @@ export async function driveVsRandom(formatid: string, seed: number[]): Promise<D
     maxMyActive: 0,
     combinedChoices: 0,
     targetedChoices: 0,
+    teamOrders: 0,
     forcedEnd: false,
   };
 
@@ -61,7 +69,22 @@ export async function driveVsRandom(formatid: string, seed: number[]): Promise<D
   const decide = (): string | null => {
     if (!request || request.wait) return null;
     const view = snapshot(battle, myId, request, 'es');
-    if (view.teamPreview) return 'default';
+    if (view.teamPreview) {
+      // Reproduce el flujo de la TUI: "pulsar" cada Pokémon (aquí en orden
+      // inverso) hasta completar el equipo a llevar, y enviar /choose team con
+      // ese orden. Así probamos buildTeamPreviewActions + teamPreviewCommand.
+      const pickSize = view.pickTeamSize ?? view.team.length;
+      const order: number[] = [];
+      const picks = buildTeamPreviewActions(view, order, 'es')
+        .filter((a) => a.command.startsWith('teampick '))
+        .reverse();
+      for (const p of picks) {
+        if (order.length >= pickSize) break;
+        order.push(Number(/teampick (\d+)/.exec(p.command)![1]));
+      }
+      result.teamOrders++;
+      return teamPreviewCommand(order, view.team.length, pickSize).replace(/^\/choose /, '');
+    }
 
     if (view.doubles) {
       const chosen: (string | null)[] = view.slots.map((s) => (s.pass ? 'pass' : null));
@@ -170,9 +193,13 @@ export async function driveVsRandom(formatid: string, seed: number[]): Promise<D
     }
   }, 12000);
 
+  // Con equipo explícito (formatos con team preview) se lo pasamos a ambos
+  // jugadores; sin él, el motor genera equipos random (formatos *randombattle).
+  const p1spec = team ? `{"name":"P1","team":${JSON.stringify(team)}}` : '{"name":"P1"}';
+  const p2spec = team ? `{"name":"P2","team":${JSON.stringify(team)}}` : '{"name":"P2"}';
   await streams.omniscient.write(
     `>start {"formatid":"${formatid}","seed":[${seed.join(',')}]}\n` +
-      `>player p1 {"name":"P1"}\n>player p2 {"name":"P2"}`,
+      `>player p1 ${p1spec}\n>player p2 ${p2spec}`,
   );
   await Promise.all([p1reader, omniReader, p2done]);
   clearTimeout(guard);

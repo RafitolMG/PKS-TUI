@@ -3,12 +3,14 @@ import {
   buildSlotActions,
   buildTargetActions,
   combineChoice,
+  completeTeamOrder,
   createBattle,
   moveNeedsTarget,
   moveTargets,
   parseRequest,
   snapshot,
   speedRange,
+  teamPreviewCommand,
 } from '../src/battle/battle';
 import { doublesView } from './helpers/mockView';
 
@@ -229,5 +231,28 @@ describe('movimiento sin target en el request no pide objetivo (regresión)', ()
     const tackle = buildSlotActions(view, 1, new Set(), 'es').find((a) => a.name === 'Tackle');
     expect(solar?.needsTarget).toBe(false);
     expect(tackle?.needsTarget).toBe(true);
+  });
+});
+
+describe('completeTeamOrder / teamPreviewCommand', () => {
+  it('completa el orden parcial con el resto en su orden original', () => {
+    // Elegí 3 y 1 como líderes; llevo los 6 → el resto va detrás en orden.
+    expect(completeTeamOrder([3, 1], 6, 6)).toEqual([3, 1, 2, 4, 5, 6]);
+  });
+
+  it('respeta el tamaño a llevar (p. ej. VGC: 4 de 6)', () => {
+    expect(completeTeamOrder([5], 6, 4)).toEqual([5, 1, 2, 3]);
+  });
+
+  it('sin elección, es el orden por defecto', () => {
+    expect(completeTeamOrder([], 3, 3)).toEqual([1, 2, 3]);
+  });
+
+  it('ignora índices repetidos o fuera de rango', () => {
+    expect(completeTeamOrder([2, 2, 9], 3, 3)).toEqual([2, 1, 3]);
+  });
+
+  it('teamPreviewCommand une los índices como dígitos', () => {
+    expect(teamPreviewCommand([3, 1], 6, 6)).toBe('/choose team 312456');
   });
 });
